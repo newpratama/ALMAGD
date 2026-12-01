@@ -101,7 +101,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
   return (
     <div className="space-y-6">
       {/* Header with Title and Controls */}
-      <div className="bg-surface rounded-2xl border border-divider p-5 shadow-sm space-y-4">
+      <div className="bg-surface rounded-2xl border border-divider p-5 shadow-sm space-y-4 print-card print-avoid-break">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -116,7 +116,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
           </div>
 
           {/* Quick Metrics Selector */}
-          <div className="flex items-center gap-2 bg-surface-alt p-1 rounded-xl border border-divider text-xs">
+          <div className="flex items-center gap-2 bg-surface-alt p-1 rounded-xl border border-divider text-xs no-print">
             <button
               type="button"
               onClick={() => setChartMetric('paid')}
@@ -143,7 +143,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
         </div>
 
         {/* Filters and View Switchers */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-divider text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-divider text-xs no-print">
           {/* Tabs */}
           <div className="flex items-center gap-1.5 bg-surface-alt p-1 rounded-xl border border-divider">
             <button
@@ -230,7 +230,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
             </div>
           </div>
 
-          <div className="h-80 w-full">
+          <div className="h-80 w-full print-chart-box">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
@@ -297,8 +297,8 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
       </div>
 
       {/* Comprehensive Table Modeled after User Reference Image */}
-      <div className="bg-surface rounded-2xl border border-divider shadow-sm overflow-hidden">
-        <div className="p-4 bg-surface-alt/70 border-b border-divider flex items-center justify-between">
+      <div className="bg-surface rounded-2xl border border-divider shadow-sm overflow-hidden print-card">
+        <div className="p-4 bg-surface-alt/70 border-b border-divider flex items-center justify-between print-row">
           <div className="font-bold text-ink text-sm flex items-center gap-2">
             <span>📋</span>
             <span>{t('report.unitPerformanceTitle')}</span>
@@ -308,8 +308,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <Table>
+        <Table className="print-table-dense">
             <Thead>
               <Tr className="bg-slate-100/90 text-slate-700 text-xs font-bold">
                 <Th className="w-12 text-center">#</Th>
@@ -330,7 +329,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                   {activeTab === 'all' && (
                     <Tr className="bg-amber-50/70 border-y border-amber-200/80">
                       <Td colSpan={9} className="py-2 px-4 font-bold text-amber-900 text-xs">
-                        🏡 {lang === 'ar' ? 'قسم الفلل الكاملة (Villa 1 ➔ Villa 24)' : 'Bagian Villa (Villa 1 ➔ Villa 24)'}
+                        🏡 {lang === 'ar' ? 'قسم الفلل الكاملة (1 ➔ 24)' : 'Bagian Villa (Villa 1 ➔ Villa 24)'}
                       </Td>
                     </Tr>
                   )}
@@ -345,9 +344,6 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="text-amber-600">🏡</span>
                           <span>{lang === 'ar' ? u.arabicName : u.name}</span>
-                          <span className="text-[11px] text-text-muted font-normal font-mono">
-                            ({u.name})
-                          </span>
                         </div>
                       </Td>
                       <Td className="text-center">
@@ -357,13 +353,13 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                       </Td>
                       <Td className="text-center font-medium">{u.bookingsCount}</Td>
                       <Td className="text-center font-medium font-mono">{u.nightsOccupied}</Td>
-                      <Td className="text-right font-mono font-medium text-slate-700">
+                      <Td className="text-right font-mono font-medium text-slate-700 print-nowrap">
                         {u.revenue > 0 ? formatIDR(u.revenue) : '—'}
                       </Td>
-                      <Td className="text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                      <Td className="text-right font-mono font-bold text-emerald-700 bg-emerald-50/30 print-nowrap">
                         {u.paid > 0 ? formatIDR(u.paid) : '—'}
                       </Td>
-                      <Td className="text-right font-mono text-text-muted">
+                      <Td className="text-right font-mono text-text-muted print-nowrap">
                         {u.adr > 0 ? formatIDR(u.adr) : '—'}
                       </Td>
                       <Td className="text-center">
@@ -412,7 +408,7 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                   {activeTab === 'all' && (
                     <Tr className="bg-blue-50/70 border-y border-blue-200/80">
                       <Td colSpan={9} className="py-2 px-4 font-bold text-blue-900 text-xs">
-                        🚪 {lang === 'ar' ? 'قسم الغرف المستقلة (Kamar Lepas 1 ➔ Kamar Lepas 6)' : 'Bagian Kamar Lepas (Kamar 1 ➔ Kamar 6)'}
+                        🚪 {lang === 'ar' ? 'قسم الغرف المستقلة (1 ➔ 6)' : 'Bagian Kamar Lepas (Kamar 1 ➔ Kamar 6)'}
                       </Td>
                     </Tr>
                   )}
@@ -429,9 +425,6 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="text-blue-600">🚪</span>
                           <span>{lang === 'ar' ? u.arabicName : u.name}</span>
-                          <span className="text-[11px] text-text-muted font-normal font-mono">
-                            ({u.name})
-                          </span>
                         </div>
                       </Td>
                       <Td className="text-center">
@@ -441,13 +434,13 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
                       </Td>
                       <Td className="text-center font-medium">{u.bookingsCount}</Td>
                       <Td className="text-center font-medium font-mono">{u.nightsOccupied}</Td>
-                      <Td className="text-right font-mono font-medium text-slate-700">
+                      <Td className="text-right font-mono font-medium text-slate-700 print-nowrap">
                         {u.revenue > 0 ? formatIDR(u.revenue) : '—'}
                       </Td>
-                      <Td className="text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                      <Td className="text-right font-mono font-bold text-emerald-700 bg-emerald-50/30 print-nowrap">
                         {u.paid > 0 ? formatIDR(u.paid) : '—'}
                       </Td>
-                      <Td className="text-right font-mono text-text-muted">
+                      <Td className="text-right font-mono text-text-muted print-nowrap">
                         {u.adr > 0 ? formatIDR(u.adr) : '—'}
                       </Td>
                       <Td className="text-center">
@@ -513,7 +506,6 @@ export const UnitPerformanceReport: React.FC<UnitPerformanceReportProps> = ({
               </Tr>
             </Tbody>
           </Table>
-        </div>
       </div>
     </div>
   );

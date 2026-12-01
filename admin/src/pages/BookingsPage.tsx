@@ -16,6 +16,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { StatusBadge } from '../components/booking/StatusBadge';
 import { PaymentStatusBadge } from '../components/booking/PaymentStatusBadge';
 import { SourceBadge } from '../components/booking/SourceBadge';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { useToast } from '../components/ui/Toast';
 
 export const BookingsPage: React.FC = () => {
@@ -91,8 +92,24 @@ export const BookingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Official Print Header */}
+      <PrintReportHeader
+        title={t('nav.bookings')}
+        subtitle={
+          fromDate || toDate
+            ? `${fromDate || '—'} ➔ ${toDate || '—'}`
+            : undefined
+        }
+        meta={[
+          {
+            label: t('nav.bookings'),
+            value: t('common.totalRecords', { count: totalCount }),
+          },
+        ]}
+      />
+
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-navy">{t('nav.bookings')}</h1>
           <p className="text-sm text-muted mt-1">
@@ -107,6 +124,13 @@ export const BookingsPage: React.FC = () => {
           >
             {isExporting ? t('common.loading') : `📥 ${t('report.exportExcel')}`}
           </Button>
+          <Button
+            variant="secondary"
+            onClick={() => window.print()}
+            disabled={totalCount === 0}
+          >
+            🖨️ {t('report.printPdf')}
+          </Button>
           <Button variant="primary" onClick={() => navigate('/bookings/new')}>
             + {t('booking.createTitle')}
           </Button>
@@ -114,7 +138,7 @@ export const BookingsPage: React.FC = () => {
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3 no-print">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {/* Search */}
           <div>
@@ -250,7 +274,7 @@ export const BookingsPage: React.FC = () => {
         />
       ) : (
         <div className="space-y-4">
-          <Table>
+          <Table className="print-table-dense">
             <Thead>
               <Tr>
                 <Th>{t('booking.code')}</Th>
@@ -280,7 +304,7 @@ export const BookingsPage: React.FC = () => {
                     onClick={() => navigate(`/bookings/${booking.id}`)}
                     className="cursor-pointer hover:bg-mist/80"
                   >
-                    <Td className="font-mono text-xs font-bold text-navy">
+                    <Td className="font-mono text-xs font-bold text-navy print-nowrap">
                       {booking.code}
                     </Td>
                     <Td className="font-semibold text-ink">
@@ -316,7 +340,7 @@ export const BookingsPage: React.FC = () => {
                     <Td>
                       <SourceBadge label={srcInfo.label} color={srcInfo.color} />
                     </Td>
-                    <Td className="text-xs font-bold text-ink">
+                    <Td className="text-xs font-bold text-ink print-nowrap">
                       {formatIDR(Number(booking.total_amount || 0))}
                     </Td>
                     <Td className="text-xs font-semibold whitespace-nowrap">
@@ -354,7 +378,7 @@ export const BookingsPage: React.FC = () => {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between p-4 bg-white rounded-xl border border-line">
+            <div className="flex items-center justify-between p-4 bg-white rounded-xl border border-line no-print">
               <Button
                 variant="secondary"
                 size="sm"

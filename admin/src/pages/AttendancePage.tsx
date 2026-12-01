@@ -39,6 +39,7 @@ import { todayISO, addDaysISO, formatDateHuman } from '../lib/dates';
 import { formatMissingFieldsMessage } from '../lib/validation';
 import { Card } from '../components/ui/Card';
 import { StatCard } from '../components/ui/StatCard';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { DateInput } from '../components/ui/DateInput';
@@ -344,8 +345,21 @@ export const AttendancePage: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Official Print Header */}
+      <PrintReportHeader
+        title={isAr ? 'سجل الحضور والغياب للموظفين' : 'Data Presensi & Absensi Karyawan'}
+        subtitle={formatDateHuman(selectedDate, isAr ? 'ar' : 'id')}
+        meta={[
+          { label: isAr ? 'التاريخ' : 'Tanggal', value: selectedDate },
+          {
+            label: isAr ? 'الحضور' : 'Hadir',
+            value: `${stats.presentOnTime + stats.late} / ${stats.totalStaff}`,
+          },
+        ]}
+      />
+
       {/* 1. Header Banner */}
-      <div className="bg-gradient-to-r from-navy-dark via-navy to-navy-dark rounded-2xl p-6 text-white shadow-xl border border-gold/20 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <div className="bg-gradient-to-r from-navy-dark via-navy to-navy-dark rounded-2xl p-6 text-white shadow-xl border border-gold/20 flex flex-col lg:flex-row lg:items-center justify-between gap-6 no-print">
         <div className="flex items-start gap-4">
           <div className="p-3.5 rounded-2xl bg-gradient-to-br from-gold/30 to-gold/10 border border-gold/40 text-gold-light shadow-inner flex-shrink-0">
             <Fingerprint className="w-8 h-8" />
@@ -417,7 +431,7 @@ export const AttendancePage: React.FC = () => {
       </div>
 
       {/* 2. KPI Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 print-grid-5 print-avoid-break">
         <StatCard
           title={isAr ? 'إجمالي الموظفين' : 'Total Karyawan'}
           value={stats.totalStaff}
@@ -451,7 +465,7 @@ export const AttendancePage: React.FC = () => {
       </div>
 
       {/* 3. Date Navigation & Filter Controls Bar */}
-      <Card className="p-4 shadow-sm border border-line">
+      <Card className="p-4 shadow-sm border border-line no-print">
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
           {/* Date Navigator */}
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
@@ -523,6 +537,17 @@ export const AttendancePage: React.FC = () => {
               <Download className="w-4 h-4 text-navy" />
               <span className="hidden sm:inline">{isAr ? 'تصدير' : 'Ekspor'}</span>
             </Button>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.print()}
+              className="flex-shrink-0"
+              title={isAr ? 'طباعة / PDF' : 'Cetak / PDF'}
+            >
+              <span>🖨️</span>
+              <span className="hidden sm:inline">{isAr ? 'طباعة' : 'Cetak'}</span>
+            </Button>
           </div>
         </div>
 
@@ -586,7 +611,7 @@ export const AttendancePage: React.FC = () => {
           />
         ) : (
           <div className="overflow-x-auto">
-            <Table>
+            <Table className="print-table-dense">
               <Thead>
                 <Tr className="bg-stone/40 border-b border-line text-xs font-semibold text-muted">
                   <Th>{isAr ? 'الموظف' : 'Karyawan'}</Th>
@@ -596,7 +621,7 @@ export const AttendancePage: React.FC = () => {
                   <Th className="text-center">{isAr ? 'ساعات العمل' : 'Durasi Jam'}</Th>
                   <Th className="text-center">{isAr ? 'الحالة اليومية' : 'Status'}</Th>
                   <Th className="text-center">{isAr ? 'حركات البصمة' : 'Jml Scan'}</Th>
-                  <Th className="text-center">{isAr ? 'التفاصيل' : 'Aksi'}</Th>
+                  <Th className="text-center no-print">{isAr ? 'التفاصيل' : 'Aksi'}</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -714,10 +739,13 @@ export const AttendancePage: React.FC = () => {
                           <Fingerprint className="w-3.5 h-3.5 text-gold" />
                           <span>{row.punches.length} {isAr ? 'بصمة' : 'scan'}</span>
                         </button>
+                        <span className="print-only font-mono font-bold text-navy">
+                          {row.punches.length} {isAr ? 'بصمة' : 'scan'}
+                        </span>
                       </Td>
 
                       {/* Action */}
-                      <Td className="text-center">
+                      <Td className="text-center no-print">
                         <Button
                           variant="ghost"
                           size="sm"

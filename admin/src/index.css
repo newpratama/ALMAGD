@@ -80,8 +80,8 @@ html[dir="ltr"] .date-input-ltr {
 
 @media print {
   @page {
-    size: A4 portrait;
-    margin: 0;
+    size: A4;
+    margin: 10mm 8mm;
   }
 
   *,
@@ -89,6 +89,13 @@ html[dir="ltr"] .date-input-ltr {
   *::after {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    box-sizing: border-box !important;
+  }
+
+  html {
+    font-size: 13px !important;
+    -webkit-text-size-adjust: 100% !important;
+    text-size-adjust: 100% !important;
   }
 
   html,
@@ -98,8 +105,10 @@ html[dir="ltr"] .date-input-ltr {
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
+    max-width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
+    overflow: visible !important;
   }
 
   .print-only {
@@ -134,6 +143,265 @@ html[dir="ltr"] .date-input-ltr {
     margin: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  /* Prevent horizontal clipping and broken pagination across desktop & mobile browsers */
+  .overflow-x-auto,
+  .overflow-y-auto,
+  .overflow-hidden,
+  .print-table-wrap {
+    overflow: visible !important;
+    max-height: none !important;
+    max-width: 100% !important;
+  }
+
+  /* Compact spacing for multi-section reports */
+  .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 10px !important;
+  }
+
+  .space-y-4 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 8px !important;
+  }
+
+  .print-card {
+    padding: 8px 10px !important;
+    border-radius: 6px !important;
+    border: 0.75pt solid #CBD5E0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  /* Device-independent print grids (identical on phone & desktop) */
+  .print-grid-2 {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .print-grid-3 {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .print-grid-4 {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .print-grid-5 {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .print-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  /* Compact StatCard styling for crisp single-row KPI strips on A4 */
+  .print-stat-card {
+    padding: 6px 8px !important;
+    border-radius: 6px !important;
+    gap: 4px !important;
+    box-shadow: none !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-stat-card .print-stat-title {
+    font-size: 7pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .print-stat-card .print-stat-value {
+    font-size: 9.5pt !important;
+    line-height: 1.2 !important;
+    word-break: break-word !important;
+  }
+
+  .print-stat-card .print-stat-subtitle {
+    font-size: 6.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .print-stat-card .print-stat-icon {
+    display: none !important;
+  }
+
+  /* Universal Fit-to-Page Table Engine (A4 Portrait & Landscape, Desktop & Mobile) */
+  .print-table-wrap {
+    border-radius: 4px !important;
+    border: 0.75pt solid #CBD5E0 !important;
+    box-shadow: none !important;
+    width: 100% !important;
+  }
+
+  table {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+    table-layout: auto !important;
+    font-size: 7.5pt !important;
+    line-height: 1.25 !important;
+  }
+
+  table.print-table-dense {
+    font-size: 7pt !important;
+    line-height: 1.2 !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+    position: static !important;
+  }
+
+  tfoot {
+    display: table-footer-group !important;
+  }
+
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  th,
+  td {
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    padding: 3.5px 4px !important;
+    vertical-align: middle !important;
+    font-variant-numeric: tabular-nums !important;
+  }
+
+  table.print-table-dense th,
+  table.print-table-dense td {
+    padding: 3px 3.5px !important;
+  }
+
+  thead th {
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+    letter-spacing: 0 !important;
+    text-transform: none !important;
+    border-bottom: 1pt solid #94A3B8 !important;
+  }
+
+  table.print-table-dense thead th {
+    font-size: 6.5pt !important;
+  }
+
+  tbody td {
+    border-bottom: 0.5pt solid #E2E8F0 !important;
+  }
+
+  /* Override screen-only nowrap/truncation inside tables so rows never overflow page width */
+  table .whitespace-nowrap,
+  table .truncate {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    max-width: none !important;
+  }
+
+  /* Opt-in nowrap for ultra-short atomic tokens (like short codes or %) */
+  table .print-nowrap {
+    white-space: nowrap !important;
+  }
+
+  table td > div,
+  table th > div {
+    flex-wrap: wrap !important;
+    gap: 2px 4px !important;
+    min-width: 0 !important;
+  }
+
+  table .min-w-32,
+  table .w-28,
+  table .w-12 {
+    min-width: 0 !important;
+  }
+
+  /* Compact badges & pills inside tables */
+  table span[class*="rounded-full"],
+  table span[class*="rounded-md"],
+  table span[class*="rounded"] {
+    padding: 1px 4px !important;
+    border-radius: 4px !important;
+    font-size: 6.5pt !important;
+    line-height: 1.25 !important;
+    max-width: 100% !important;
+  }
+
+  /* Keep Booking Receipt table crisp and spacious on A4 Portrait */
+  .booking-receipt-print {
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  .booking-receipt-print table {
+    font-size: 8.5pt !important;
+    line-height: 1.35 !important;
+  }
+
+  .booking-receipt-print th,
+  .booking-receipt-print td {
+    padding: 5px 6px !important;
+  }
+
+  /* Recharts responsive charts: scale smoothly to fit print width on both desktop & mobile */
+  .print-chart-box {
+    height: 190px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .recharts-responsive-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 190px !important;
+  }
+
+  .recharts-wrapper {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 190px !important;
+    margin: 0 auto !important;
+  }
+
+  .recharts-wrapper svg.recharts-surface {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
   }
 
   .border,

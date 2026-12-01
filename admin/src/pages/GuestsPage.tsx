@@ -13,6 +13,7 @@ import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import { GuestForm } from '../components/guest/GuestForm';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { useToast } from '../components/ui/Toast';
 import { friendlyError } from '../lib/errors';
 
@@ -62,19 +63,39 @@ export const GuestsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Official Print Header */}
+      <PrintReportHeader
+        title={t('guest.title')}
+        meta={[
+          {
+            label: t('nav.guests'),
+            value: String(guests?.length || 0),
+          },
+        ]}
+      />
+
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-navy">{t('guest.title')}</h1>
           <p className="text-sm text-muted mt-1">{t('nav.guests')}</p>
         </div>
-        <Button variant="primary" onClick={() => setIsCreateModalOpen(true)}>
-          {t('guest.newGuest')}
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="secondary"
+            onClick={() => window.print()}
+            disabled={!guests || guests.length === 0}
+          >
+            🖨️ {t('report.printPdf')}
+          </Button>
+          <Button variant="primary" onClick={() => setIsCreateModalOpen(true)}>
+            {t('guest.newGuest')}
+          </Button>
+        </div>
       </div>
 
       {/* Search Bar */}
-      <div className="max-w-md">
+      <div className="max-w-md no-print">
         <Input
           type="search"
           value={searchInput}

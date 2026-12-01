@@ -17,7 +17,7 @@ import { BarChart3, Building2, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n/I18nProvider';
 import { supabase } from '../lib/supabase';
 import { useBookingSources, type BookingOverview } from '../api/bookings';
-import { useReportDaily, useReportBySource, useReportChannelCollections } from '../api/reports';
+import { useReportDaily, useReportChannelCollections } from '../api/reports';
 import { todayISO, addDaysISO, formatDateHuman, formatShortDateNumeric, nightsBetween } from '../lib/dates';
 import { formatIDR, formatIDRWithCommas } from '../lib/money';
 import {
@@ -37,6 +37,12 @@ import { StatusBadge } from '../components/booking/StatusBadge';
 import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { AppChannelsRevenueReport, type AppChannelItem } from '../components/report/AppChannelsRevenueReport';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
+import {
+  filterOperationalRowsByPayment,
+  formatUnitNameForLang,
+  type ReportPaymentFilter,
+} from '../lib/reportChannels';
 
 type PeriodMode = 'today' | 'yesterday' | 'singleDay' | 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 'custom';
 
@@ -160,6 +166,8 @@ export const ReportsPage: React.FC = () => {
   const [isDense, setIsDense] = useState<boolean>(true);
   const [unitViewFilter, setUnitViewFilter] = useState<'occupied' | 'occupied_villas' | 'occupied_rooms'>('occupied');
   const [unitSearch, setUnitSearch] = useState<string>('');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<ReportPaymentFilter>('all');
+  const [selectedAppFilter, setSelectedAppFilter] = useState<string>('all');
 
   const { from, to } = useMemo(() => {
     if (periodMode === 'singleDay') {
@@ -179,13 +187,6 @@ export const ReportsPage: React.FC = () => {
   } = useReportDaily(from, to);
 
   const {
-    data: bySource = [],
-    isLoading: loadingSource,
-    isFetching: fetchingSource,
-    refetch: refetchSource,
-  } = useReportBySource(from, to);
-
-  const {
     data: channelCollectionsData,
     isLoading: loadingChannelCollections,
     isFetching: fetchingChannelCollections,
@@ -202,9 +203,13 @@ export const ReportsPage: React.FC = () => {
 
   const sourceLabelMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const s of sources) map.set(s.code, s.label);
+    for (const s of sources) {
+      const i18nKey = `source.${s.code}`;
+      const translated = t(i18nKey);
+      map.set(s.code, translated !== i18nKey ? translated : s.label);
+    }
     return map;
-  }, [sources]);
+  }, [sources, t]);
 
   const isSingleDay = from === to;
   const {
@@ -717,7 +722,7 @@ export const ReportsPage: React.FC = () => {
     enabled: Boolean(from && to && to >= from),
   });
 
-  const filteredRows = useMemo(() => {
+  const baseFilteredRows = useMemo(() => {
     if (!operationalReport) return [];
     let list = operationalReport.rows;
 
@@ -731,17 +736,192 @@ export const ReportsPage: React.FC = () => {
 
     if (unitSearch.trim()) {
       const q = unitSearch.toLowerCase().trim();
-      list = list.filter(
-        (r) =>
+      list = list.filter((r) => {
+        const localizedUnit = formatUnitNameForLang(r.unitName, lang).toLowerCase();
+        return (
           r.unitName.toLowerCase().includes(q) ||
+          localizedUnit.includes(q) ||
           r.guestName.toLowerCase().includes(q) ||
           r.bookingCode.toLowerCase().includes(q) ||
           (r.guestPhone && r.guestPhone.includes(q))
-      );
+        );
+      });
     }
 
     return list;
-  }, [operationalReport, unitViewFilter, unitSearch]);
+  }, [operationalReport, unitViewFilter, unitSearch, lang]);
+
+  // Live payment-method & specific-app counts and totals derived from baseFilteredRows
+  const paymentFilterStats = useMemo(() => {
+    let allTotal = 0;
+    let cashCount = 0;
+    let cashTotal = 0;
+    let transferCount = 0;
+    let transferTotal = 0;
+    let appCount = 0;
+    let appTotal = 0;
+
+    const appMap = new Map<
+      string,
+      { code: string; label: string; color: string; count: number; total: number }
+    >();
+
+    // Seed known OTA app sources from booking_sources so users can always see/filter them
+    for (const s of sources) {
+      const code = s.code.toLowerCase();
+      if (code === 'walk_in' || code === 'other') continue;
+      appMap.set(code, {
+        code,
+        label: sourceLabelMap.get(s.code) || s.label,
+        color: s.color || '#6B46C1',
+        count: 0,
+        total: 0,
+      });
+    }
+
+    for (const r of baseFilteredRows) {
+      if (r.isVacant) continue;
+      allTotal += r.todayCollected;
+
+      let hasCash = false;
+      let hasTransfer = false;
+      let hasApp = false;
+      const appsSeenOnRow = new Set<string>();
+
+      for (const p of r.payments) {
+        const amt = Number(p.amount || 0);
+        const m = (p.method || '').toLowerCase();
+        if (m === 'cash') {
+          hasCash = true;
+          cashTotal += amt;
+        } else if (m === 'transfer') {
+          hasTransfer = true;
+          transferTotal += amt;
+        } else if (m === 'app') {
+          hasApp = true;
+          appTotal += amt;
+          const rawSrc = (r.sourceCode || 'other').toLowerCase();
+          const appCode = rawSrc && rawSrc !== 'walk_in' ? rawSrc : 'other';
+          let entry = appMap.get(appCode);
+          if (!entry) {
+            entry = {
+              code: appCode,
+              label:
+                appCode === 'other'
+                  ? t('report.otherApp')
+                  : sourceLabelMap.get(appCode) || appCode,
+              color: sourceColorMap.get(appCode) || '#6B46C1',
+              count: 0,
+              total: 0,
+            };
+            appMap.set(appCode, entry);
+          }
+          entry.total += amt;
+          if (!appsSeenOnRow.has(appCode)) {
+            entry.count += 1;
+            appsSeenOnRow.add(appCode);
+          }
+        }
+      }
+
+      if (hasCash) cashCount += 1;
+      if (hasTransfer) transferCount += 1;
+      if (hasApp) appCount += 1;
+    }
+
+    const appOptions = Array.from(appMap.values()).sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      return a.label.localeCompare(b.label);
+    });
+
+    return {
+      allCount: baseFilteredRows.length,
+      allTotal,
+      cashCount,
+      cashTotal,
+      transferCount,
+      transferTotal,
+      appCount,
+      appTotal,
+      appOptions,
+    };
+  }, [baseFilteredRows, sources, sourceLabelMap, sourceColorMap, t]);
+
+  const filteredRows = useMemo(() => {
+    return filterOperationalRowsByPayment(
+      baseFilteredRows,
+      paymentMethodFilter,
+      selectedAppFilter
+    );
+  }, [baseFilteredRows, paymentMethodFilter, selectedAppFilter]);
+
+  const filteredSummary = useMemo(() => {
+    let totalCash = 0;
+    let totalTransfer = 0;
+    let totalApp = 0;
+    let totalOther = 0;
+    for (const r of filteredRows) {
+      if (r.isVacant) continue;
+      for (const p of r.payments) {
+        const amt = Number(p.amount || 0);
+        if (p.method === 'cash') totalCash += amt;
+        else if (p.method === 'transfer') totalTransfer += amt;
+        else if (p.method === 'app') totalApp += amt;
+        else totalOther += amt;
+      }
+    }
+    return {
+      totalCash,
+      totalTransfer,
+      totalApp,
+      totalOther,
+      grandTotal: totalCash + totalTransfer + totalApp + totalOther,
+    };
+  }, [filteredRows]);
+
+  const activePaymentFilterLabel = useMemo(() => {
+    if (paymentMethodFilter === 'all') return null;
+    if (paymentMethodFilter === 'cash') return `💵 ${t('report.filterPaymentCash')}`;
+    if (paymentMethodFilter === 'transfer') return `🏦 ${t('report.filterPaymentTransfer')}`;
+    if (selectedAppFilter !== 'all') {
+      const appName =
+        selectedAppFilter === 'other'
+          ? t('report.otherApp')
+          : sourceLabelMap.get(selectedAppFilter) || selectedAppFilter;
+      return `📱 ${t('report.filterPaymentApp')} — ${appName}`;
+    }
+    return `📱 ${t('report.filterPaymentApp')} (${t('report.allApps')})`;
+  }, [paymentMethodFilter, selectedAppFilter, sourceLabelMap, t]);
+
+  const activeChannelCode = useMemo(() => {
+    if (paymentMethodFilter === 'cash') return 'cash';
+    if (paymentMethodFilter === 'transfer') return 'transfer';
+    if (paymentMethodFilter === 'app' && selectedAppFilter !== 'all') {
+      return `app:${selectedAppFilter}`;
+    }
+    return null;
+  }, [paymentMethodFilter, selectedAppFilter]);
+
+  const handleSelectChannelFromSummary = (item: AppChannelItem | null) => {
+    if (!item) {
+      setPaymentMethodFilter('all');
+      setSelectedAppFilter('all');
+      return;
+    }
+    if (item.category === 'cash') {
+      setPaymentMethodFilter('cash');
+      setSelectedAppFilter('all');
+    } else if (item.category === 'transfer') {
+      setPaymentMethodFilter('transfer');
+      setSelectedAppFilter('all');
+    } else if (item.category === 'app') {
+      setPaymentMethodFilter('app');
+      setSelectedAppFilter(item.appCode || 'all');
+    } else {
+      setPaymentMethodFilter('all');
+      setSelectedAppFilter('all');
+    }
+  };
 
   // Compute KPIs
   const kpis = useMemo(() => {
@@ -848,28 +1028,72 @@ export const ReportsPage: React.FC = () => {
     }));
   }, [daily, monthlyData]);
 
-  // Channel collections breakdown for unified AppChannelsRevenueReport (المقبوضات المحصلة الفعلية من البنك/الخزينة)
+  // Channel collections breakdown: Cash (كاش), Transfer (تحويل), and each App individually
   const channelReportItems = useMemo<AppChannelItem[]>(() => {
-    const channelMap = channelCollectionsData?.bySource || {};
+    const buckets = channelCollectionsData?.buckets || [];
     const sumCollected = channelCollectionsData?.total ?? 0;
 
-    return bySource.map((s) => {
-      const bCount = Number(s.bookings || 0);
-      const nTotal = Number(s.nights || 0);
-      const paid = channelMap[s.source_code] || 0;
-      const share = sumCollected > 0 ? (paid / sumCollected) * 100 : 0;
+    return buckets.map((b) => {
+      const share = sumCollected > 0 ? (b.collected / sumCollected) * 100 : 0;
+
+      if (b.category === 'cash') {
+        return {
+          code: 'cash',
+          category: 'cash',
+          label: t('report.channelCashLabel'),
+          color: '#2E7D4F',
+          bookings: b.bookings,
+          nights: b.nights,
+          collected: b.collected,
+          sharePercent: share,
+        };
+      }
+
+      if (b.category === 'transfer') {
+        return {
+          code: 'transfer',
+          category: 'transfer',
+          label: t('report.channelTransferLabel'),
+          color: '#2563EB',
+          bookings: b.bookings,
+          nights: b.nights,
+          collected: b.collected,
+          sharePercent: share,
+        };
+      }
+
+      if (b.category === 'app') {
+        const appCode = b.appCode || 'other';
+        const appLabel =
+          appCode === 'other'
+            ? t('report.otherApp')
+            : sourceLabelMap.get(appCode) || appCode;
+        return {
+          code: b.key,
+          category: 'app',
+          appCode,
+          label: appLabel,
+          subtitle: lang === 'ar' ? 'عبر التطبيق' : 'Melalui Aplikasi',
+          color: sourceColorMap.get(appCode) || '#7C3AED',
+          bookings: b.bookings,
+          nights: b.nights,
+          collected: b.collected,
+          sharePercent: share,
+        };
+      }
 
       return {
-        code: s.source_code,
-        label: s.label,
-        color: s.color || '#536275',
-        bookings: bCount,
-        nights: nTotal,
-        collected: paid,
+        code: b.key,
+        category: 'other',
+        label: t('report.channelOtherLabel'),
+        color: '#536275',
+        bookings: b.bookings,
+        nights: b.nights,
+        collected: b.collected,
         sharePercent: share,
       };
     });
-  }, [bySource, channelCollectionsData]);
+  }, [channelCollectionsData, sourceLabelMap, sourceColorMap, t, lang]);
 
   const channelTotalCollected = useMemo(() => {
     if (channelCollectionsData && typeof channelCollectionsData.total === 'number') {
@@ -887,8 +1111,35 @@ export const ReportsPage: React.FC = () => {
     [channelReportItems]
   );
 
-  // Export Excel with 3 sheets
+  // Helper to resolve clean single-language source / payment method text for a row
+  const getRowPaymentChannelText = (r: {
+    sourceCode: string;
+    payments: Array<{ method: string }>;
+  }) => {
+    const isDirect = !r.sourceCode || r.sourceCode === 'walk_in';
+    if (isDirect) {
+      const methods = Array.from(new Set(r.payments.map((p) => (p.method || '').toLowerCase())));
+      if (methods.length > 0) {
+        return methods
+          .map((m) =>
+            m === 'cash'
+              ? t('report.channelCashLabel')
+              : m === 'transfer'
+              ? t('report.channelTransferLabel')
+              : m === 'app'
+              ? t('paymentMethod.app')
+              : t('report.channelOtherLabel')
+          )
+          .join(' + ');
+      }
+      return lang === 'ar' ? 'كاش / تحويل' : 'Tunai / Transfer';
+    }
+    return sourceLabelMap.get(r.sourceCode) || r.sourceCode;
+  };
+
+  // Export Excel cleanly in the active language only (no mixed languages)
   const handleExportExcel = () => {
+    const isAr = lang === 'ar';
     const wb = XLSX.utils.book_new();
 
     // Sheet 1: Daily
@@ -902,151 +1153,294 @@ export const ReportsPage: React.FC = () => {
         Number(d.paid_other || 0);
       const adr = d.rooms_occupied > 0 ? Math.round(Number(d.revenue || 0) / d.rooms_occupied) : 0;
 
+      if (isAr) {
+        return {
+          'التاريخ': d.day,
+          'إجمالي الغرف': d.rooms_total,
+          'الغرف المشغولة': d.rooms_occupied,
+          'نسبة الإشغال (%)': `${occPct}%`,
+          'الإيرادات (Rp)': Math.round(Number(d.revenue || 0)),
+          'كاش - نقدي (Rp)': Number(d.paid_cash || 0),
+          'تحويل بنكي (Rp)': Number(d.paid_transfer || 0),
+          'التطبيقات وأخرى (Rp)': Number(d.paid_app || 0) + Number(d.paid_other || 0),
+          'إجمالي المقبوضات (Rp)': totalRec,
+          'متوسط السعر ADR (Rp)': adr,
+        };
+      }
+
       return {
-        'Tanggal / التاريخ': d.day,
-        'Kamar Total / الغرف': d.rooms_total,
-        'Kamar Terisi / الغرف المشغولة': d.rooms_occupied,
-        'Tingkat Hunian (%) / الإشغال': `${occPct}%`,
-        'Pendapatan (Rp) / الإيرادات': Math.round(Number(d.revenue || 0)),
-        'Kas Cash (Rp) / نقد': Number(d.paid_cash || 0),
-        'Transfer Bank (Rp) / تحويل': Number(d.paid_transfer || 0),
-        'Aplikasi OTA (Rp) / تطبيقات': Number(d.paid_app || 0) + Number(d.paid_other || 0),
-        'Total Diterima (Rp) / المقبوضات': totalRec,
-        'ADR (Rp) / متوسط السعر': adr,
+        'Tanggal': d.day,
+        'Total Kamar': d.rooms_total,
+        'Kamar Terisi': d.rooms_occupied,
+        'Tingkat Hunian (%)': `${occPct}%`,
+        'Pendapatan (Rp)': Math.round(Number(d.revenue || 0)),
+        'Tunai / Cash (Rp)': Number(d.paid_cash || 0),
+        'Transfer Bank (Rp)': Number(d.paid_transfer || 0),
+        'Aplikasi OTA (Rp)': Number(d.paid_app || 0) + Number(d.paid_other || 0),
+        'Total Diterima (Rp)': totalRec,
+        'ADR (Rp)': adr,
       };
     });
     const wsDaily = XLSX.utils.json_to_sheet(dailyRows);
-    XLSX.utils.book_append_sheet(wb, wsDaily, 'Daily');
+    XLSX.utils.book_append_sheet(wb, wsDaily, isAr ? 'التفصيل اليومي' : 'Harian');
 
-    // Sheet 2: By Source
-    const sourceRows = bySource.map((s) => ({
-      Sumber: s.label,
-      Kode: s.source_code,
-      Bookings: s.bookings,
-      'Malam Kamar': s.nights,
-      Pendapatan: Number(s.revenue),
-    }));
-    const wsSource = XLSX.utils.json_to_sheet(sourceRows);
-    XLSX.utils.book_append_sheet(wb, wsSource, 'By Source');
+    // Sheet 2: Collections by Payment Method & Apps (Cash, Transfer, per App)
+    const channelRows = channelReportItems.map((c) =>
+      isAr
+        ? {
+            'طريقة الدفع / التطبيق': c.label,
+            'عدد الحجوزات': c.bookings,
+            'ليالي الغرف': c.nights,
+            'المقبوضات الفعلية (Rp)': Math.round(c.collected),
+            'النسبة (%)': `${c.sharePercent.toFixed(1)}%`,
+          }
+        : {
+            'Metode / Aplikasi': c.label,
+            'Jumlah Booking': c.bookings,
+            'Malam Kamar': c.nights,
+            'Penerimaan Aktual (Rp)': Math.round(c.collected),
+            'Kontribusi (%)': `${c.sharePercent.toFixed(1)}%`,
+          }
+    );
+    const wsChannels = XLSX.utils.json_to_sheet(channelRows);
+    XLSX.utils.book_append_sheet(
+      wb,
+      wsChannels,
+      isAr ? 'طرق الدفع والتطبيقات' : 'Metode & Aplikasi'
+    );
 
     // Sheet 3: Monthly
-    const monthlyRows = monthlyData.map((m) => ({
-      Bulan: m.month,
-      Pendapatan: m.revenue,
-      'Kas (Cash)': m.cash,
-      Transfer: m.transfer,
-      Aplikasi: m.app,
-      'Malam Kamar': m.roomNights,
-      'Tingkat Hunian (%)': m.capacity > 0 ? Math.round((m.roomNights / m.capacity) * 100) : 0,
-    }));
+    const monthlyRows = monthlyData.map((m) =>
+      isAr
+        ? {
+            'الشهر': m.month,
+            'الإيرادات (Rp)': m.revenue,
+            'كاش - نقدي (Rp)': m.cash,
+            'تحويل بنكي (Rp)': m.transfer,
+            'التطبيقات (Rp)': m.app,
+            'ليالي الغرف': m.roomNights,
+            'نسبة الإشغال (%)': m.capacity > 0 ? Math.round((m.roomNights / m.capacity) * 100) : 0,
+          }
+        : {
+            'Bulan': m.month,
+            'Pendapatan (Rp)': m.revenue,
+            'Tunai / Cash (Rp)': m.cash,
+            'Transfer Bank (Rp)': m.transfer,
+            'Aplikasi (Rp)': m.app,
+            'Malam Kamar': m.roomNights,
+            'Tingkat Hunian (%)': m.capacity > 0 ? Math.round((m.roomNights / m.capacity) * 100) : 0,
+          }
+    );
     const wsMonthly = XLSX.utils.json_to_sheet(monthlyRows);
-    XLSX.utils.book_append_sheet(wb, wsMonthly, 'Monthly');
+    XLSX.utils.book_append_sheet(wb, wsMonthly, isAr ? 'الملخص الشهري' : 'Bulanan');
 
-    // Sheet 4: Unit Operational Report (Single day or period)
-    if (operationalReport && operationalReport.rows.length > 0) {
-      const occRows = operationalReport.rows.map((r) => {
+    // Sheet 4: Operational Report (respects active payment/app filter)
+    if (operationalReport && filteredRows.length > 0) {
+      const occRows = filteredRows.map((r) => {
         const payDetails =
           r.payments
-            .map((p) => `${t('report.paymentNumberLabel', { num: p.seq })} (${p.method}: ${Number(p.amount).toLocaleString()})`)
+            .map(
+              (p) =>
+                `${t('report.paymentNumberLabel', { num: p.seq })} (${
+                  t(`paymentMethod.${p.method}`) || p.method
+                }: ${Number(p.amount).toLocaleString()})`
+            )
             .join(' + ') || '—';
 
+        const unitDisplay = formatUnitNameForLang(r.unitName, lang);
+        const unitTypeLabel =
+          r.unitKind === 'villa'
+            ? t('today.wholeVillaBadge')
+            : r.unitName.includes(' - ')
+            ? t('today.roomInVillaBadge')
+            : t('today.independentRoomBadge');
+
+        const stayTypeLabel = r.isVacant
+          ? t('report.unitVacant')
+          : r.stayType === 'checkInToday'
+          ? isSingleDay
+            ? t('report.stayTypeCheckInToday')
+            : t('report.stayTypeCheckInPeriod')
+          : r.stayType === 'stayover'
+          ? t('report.stayTypeStayover')
+          : t('report.stayTypeOutsideStay');
+
+        const channelLabel = getRowPaymentChannelText(r);
+        const statusLabel = r.isVacant
+          ? t('report.unitVacantBadge')
+          : t(`status.${r.status}`);
+
+        if (isAr) {
+          return {
+            'الوحدة': unitDisplay,
+            'نوع الوحدة': unitTypeLabel,
+            'نوع الإقامة': stayTypeLabel,
+            'اسم النزيل': r.isVacant
+              ? '—'
+              : r.guestName + (r.isOutsideStay ? ` (${t('report.outsideStayLabel')})` : ''),
+            'الهاتف': r.guestPhone || '—',
+            'رمز الحجز': r.bookingCode || '—',
+            'المصدر / طريقة الدفع': channelLabel,
+            'تاريخ الدخول': r.checkIn || '—',
+            'تاريخ الخروج': r.checkOut || '—',
+            'الليالي': r.nights || 0,
+            'المقبوض (Rp)': r.todayCollected,
+            'تفاصيل الدفعات': payDetails,
+            'إجمالي الحجز (Rp)': r.totalAmount,
+            'المتبقي (Rp)': r.balance,
+            'الحالة': statusLabel,
+          };
+        }
+
         return {
-          'Unit / الوحدة': r.unitName,
-          'Jenis / نوع الوحدة':
-            r.unitKind === 'villa'
-              ? 'Villa (فيلا بالكامل)'
-              : r.unitName.includes(' - ')
-              ? 'Kamar Villa (غرفة ضمن فيلا)'
-              : 'Kamar Lepas (غرفة مستقلة)',
-          'Tipe Tamu / نوع النزيل':
-            r.isVacant
-              ? 'شاغرة / متاحة (Kosong)'
-              : r.stayType === 'checkInToday'
-              ? isSingleDay
-                ? 'دخول اليوم (Check-in)'
-                : 'دخول خلال الفترة (Check-in)'
-              : r.stayType === 'stayover'
-              ? 'نزيل مقيم / قديم (Stayover)'
-              : 'خارج إقامة اليوم (Outside Stay)',
-          'Nama Tamu / اسم الضيف': r.isVacant ? '—' : r.guestName + (r.isOutsideStay ? ` (${t('report.outsideStayLabel')})` : ''),
-          'Telepon / الهاتف': r.guestPhone || '—',
-          'Kode Booking / رمز الحجز': r.bookingCode || '—',
-          'Sumber / المصدر': r.sourceCode || '—',
-          'Check-in / الدخول': r.checkIn || '—',
-          'Check-out / الخروج': r.checkOut || '—',
-          'Malam / عدد الليالي': r.nights || 0,
-          'Diterima (Rp) / المقبوض': r.todayCollected,
-          'Detail Pembayaran / تفاصيل الدفعة': payDetails,
-          'Total Booking (Rp) / إجمالي الحجز': r.totalAmount,
-          'Sisa (Rp) / المتبقي': r.balance,
-          'Status / الحالة': r.isVacant ? 'Tersedia' : r.status,
+          'Unit': unitDisplay,
+          'Jenis Unit': unitTypeLabel,
+          'Tipe Tamu': stayTypeLabel,
+          'Nama Tamu': r.isVacant
+            ? '—'
+            : r.guestName + (r.isOutsideStay ? ` (${t('report.outsideStayLabel')})` : ''),
+          'Telepon': r.guestPhone || '—',
+          'Kode Booking': r.bookingCode || '—',
+          'Sumber / Metode': channelLabel,
+          'Check-in': r.checkIn || '—',
+          'Check-out': r.checkOut || '—',
+          'Malam': r.nights || 0,
+          'Diterima (Rp)': r.todayCollected,
+          'Rincian Pembayaran': payDetails,
+          'Total Booking (Rp)': r.totalAmount,
+          'Sisa (Rp)': r.balance,
+          'Status': statusLabel,
         };
       });
       const wsOcc = XLSX.utils.json_to_sheet(occRows);
-      XLSX.utils.book_append_sheet(wb, wsOcc, isSingleDay ? 'Laporan Harian' : 'Laporan Operasional');
+      XLSX.utils.book_append_sheet(
+        wb,
+        wsOcc,
+        isAr
+          ? isSingleDay
+            ? 'التقرير اليومي'
+            : 'التقرير التشغيلي'
+          : isSingleDay
+          ? 'Laporan Harian'
+          : 'Laporan Operasional'
+      );
     }
 
-    // Sheet 5: Unit Performance (Kinerja Villa & Kamar / دخل الفلل والغرف)
+    // Sheet 5: Unit Performance (pure single language)
     if (operationalReport?.unitPerformance) {
       const perf = operationalReport.unitPerformance;
-      const unitPerfRows = perf.items.map((u, i) => ({
-        '#': String(i + 1),
-        'Unit / الوحدة': u.name,
-        'Nama Arab / الاسم بالعربية': u.arabicName,
-        'Tipe / النوع': u.kind === 'villa' ? 'Villa / فيلا كاملة' : 'Kamar / غرفة مستقلة',
-        'Bookings / الحجوزات': u.bookingsCount,
-        'Malam / عدد الليالي': u.nightsOccupied,
-        'Pendapatan Bersih (Rp) / الإيرادات الموزعة': u.revenue,
-        'Penerimaan (Rp) / المقبوضات الفعلية': u.paid,
-        'ADR (Rp) / متوسط السعر': u.adr,
-        'Kontribusi (%) / النسبة من الإجمالي': `${u.sharePercent.toFixed(1)}%`,
-      }));
+      const unitPerfRows = perf.items.map((u, i) =>
+        isAr
+          ? {
+              '#': String(i + 1),
+              'الوحدة': u.arabicName,
+              'النوع': u.kind === 'villa' ? 'فيلا كاملة' : 'غرفة مستقلة',
+              'الحجوزات': u.bookingsCount,
+              'الليالي': u.nightsOccupied,
+              'الإيرادات الموزعة (Rp)': u.revenue,
+              'المقبوضات الفعلية (Rp)': u.paid,
+              'متوسط السعر ADR (Rp)': u.adr,
+              'النسبة (%)': `${u.sharePercent.toFixed(1)}%`,
+            }
+          : {
+              '#': String(i + 1),
+              'Unit': u.name,
+              'Tipe': u.kind === 'villa' ? 'Villa' : 'Kamar',
+              'Booking': u.bookingsCount,
+              'Malam': u.nightsOccupied,
+              'Pendapatan Bersih (Rp)': u.revenue,
+              'Penerimaan Aktual (Rp)': u.paid,
+              'ADR (Rp)': u.adr,
+              'Kontribusi (%)': `${u.sharePercent.toFixed(1)}%`,
+            }
+      );
 
-      // Add Subtotals
-      unitPerfRows.push({
-        '#': '—',
-        'Unit / الوحدة': 'TOTAL VILLAS / إجمالي الفلل (Villa 1 - 24)',
-        'Nama Arab / الاسم بالعربية': 'إجمالي الفلل الكاملة',
-        'Tipe / النوع': 'Villa',
-        'Bookings / الحجوزات': perf.totalVillas.bookingsCount,
-        'Malam / عدد الليالي': perf.totalVillas.nightsOccupied,
-        'Pendapatan Bersih (Rp) / الإيرادات الموزعة': perf.totalVillas.revenue,
-        'Penerimaan (Rp) / المقبوضات الفعلية': perf.totalVillas.paid,
-        'ADR (Rp) / متوسط السعر': perf.totalVillas.adr,
-        'Kontribusi (%) / النسبة من الإجمالي': `${perf.totalVillas.sharePercent.toFixed(1)}%`,
-      });
-
-      unitPerfRows.push({
-        '#': '—',
-        'Unit / الوحدة': 'TOTAL KAMAR LEPAS / إجمالي الغرف المستقلة (1 - 6)',
-        'Nama Arab / الاسم بالعربية': 'إجمالي الغرف المستقلة',
-        'Tipe / النوع': 'Room',
-        'Bookings / الحجوزات': perf.totalRooms.bookingsCount,
-        'Malam / عدد الليالي': perf.totalRooms.nightsOccupied,
-        'Pendapatan Bersih (Rp) / الإيرادات الموزعة': perf.totalRooms.revenue,
-        'Penerimaan (Rp) / المقبوضات الفعلية': perf.totalRooms.paid,
-        'ADR (Rp) / متوسط السعر': perf.totalRooms.adr,
-        'Kontribusi (%) / النسبة من الإجمالي': `${perf.totalRooms.sharePercent.toFixed(1)}%`,
-      });
-
-      unitPerfRows.push({
-        '#': '★',
-        'Unit / الوحدة': 'GRAND TOTAL / الإجمالي العام',
-        'Nama Arab / الاسم بالعربية': 'الإجمالي الكلي لجميع الفلل والغرف',
-        'Tipe / النوع': 'All',
-        'Bookings / الحجوزات': perf.grandTotal.bookingsCount,
-        'Malam / عدد الليالي': perf.grandTotal.nightsOccupied,
-        'Pendapatan Bersih (Rp) / الإيرادات الموزعة': perf.grandTotal.revenue,
-        'Penerimaan (Rp) / المقبوضات الفعلية': perf.grandTotal.paid,
-        'ADR (Rp) / متوسط السعر': perf.grandTotal.adr,
-        'Kontribusi (%) / النسبة من الإجمالي': '100.0%',
-      });
+      if (isAr) {
+        unitPerfRows.push(
+          {
+            '#': '—',
+            'الوحدة': 'إجمالي الفلل الكاملة (1 - 24)',
+            'النوع': 'فيلا',
+            'الحجوزات': perf.totalVillas.bookingsCount,
+            'الليالي': perf.totalVillas.nightsOccupied,
+            'الإيرادات الموزعة (Rp)': perf.totalVillas.revenue,
+            'المقبوضات الفعلية (Rp)': perf.totalVillas.paid,
+            'متوسط السعر ADR (Rp)': perf.totalVillas.adr,
+            'النسبة (%)': `${perf.totalVillas.sharePercent.toFixed(1)}%`,
+          },
+          {
+            '#': '—',
+            'الوحدة': 'إجمالي الغرف المستقلة (1 - 6)',
+            'النوع': 'غرفة',
+            'الحجوزات': perf.totalRooms.bookingsCount,
+            'الليالي': perf.totalRooms.nightsOccupied,
+            'الإيرادات الموزعة (Rp)': perf.totalRooms.revenue,
+            'المقبوضات الفعلية (Rp)': perf.totalRooms.paid,
+            'متوسط السعر ADR (Rp)': perf.totalRooms.adr,
+            'النسبة (%)': `${perf.totalRooms.sharePercent.toFixed(1)}%`,
+          },
+          {
+            '#': '★',
+            'الوحدة': 'الإجمالي العام',
+            'النوع': 'الكل',
+            'الحجوزات': perf.grandTotal.bookingsCount,
+            'الليالي': perf.grandTotal.nightsOccupied,
+            'الإيرادات الموزعة (Rp)': perf.grandTotal.revenue,
+            'المقبوضات الفعلية (Rp)': perf.grandTotal.paid,
+            'متوسط السعر ADR (Rp)': perf.grandTotal.adr,
+            'النسبة (%)': '100.0%',
+          }
+        );
+      } else {
+        unitPerfRows.push(
+          {
+            '#': '—',
+            'Unit': 'Total Villa (1 - 24)',
+            'Tipe': 'Villa',
+            'Booking': perf.totalVillas.bookingsCount,
+            'Malam': perf.totalVillas.nightsOccupied,
+            'Pendapatan Bersih (Rp)': perf.totalVillas.revenue,
+            'Penerimaan Aktual (Rp)': perf.totalVillas.paid,
+            'ADR (Rp)': perf.totalVillas.adr,
+            'Kontribusi (%)': `${perf.totalVillas.sharePercent.toFixed(1)}%`,
+          },
+          {
+            '#': '—',
+            'Unit': 'Total Kamar Lepas (1 - 6)',
+            'Tipe': 'Kamar',
+            'Booking': perf.totalRooms.bookingsCount,
+            'Malam': perf.totalRooms.nightsOccupied,
+            'Pendapatan Bersih (Rp)': perf.totalRooms.revenue,
+            'Penerimaan Aktual (Rp)': perf.totalRooms.paid,
+            'ADR (Rp)': perf.totalRooms.adr,
+            'Kontribusi (%)': `${perf.totalRooms.sharePercent.toFixed(1)}%`,
+          },
+          {
+            '#': '★',
+            'Unit': 'Grand Total',
+            'Tipe': 'Semua',
+            'Booking': perf.grandTotal.bookingsCount,
+            'Malam': perf.grandTotal.nightsOccupied,
+            'Pendapatan Bersih (Rp)': perf.grandTotal.revenue,
+            'Penerimaan Aktual (Rp)': perf.grandTotal.paid,
+            'ADR (Rp)': perf.grandTotal.adr,
+            'Kontribusi (%)': '100.0%',
+          }
+        );
+      }
 
       const wsPerf = XLSX.utils.json_to_sheet(unitPerfRows);
-      XLSX.utils.book_append_sheet(wb, wsPerf, 'Kinerja Unit (دخل الوحدات)');
+      XLSX.utils.book_append_sheet(
+        wb,
+        wsPerf,
+        isAr ? 'دخل الوحدات' : 'Kinerja Unit'
+      );
     }
 
-    XLSX.writeFile(wb, `almagd-report-${from}-to-${to}.xlsx`);
+    const fileName = isAr
+      ? `تقرير_المجد_${from}_إلى_${to}.xlsx`
+      : `almagd-report-${from}-to-${to}.xlsx`;
+    XLSX.writeFile(wb, fileName);
   };
 
   const handlePrint = () => {
@@ -1054,23 +1448,50 @@ export const ReportsPage: React.FC = () => {
   };
 
   const isRefreshing =
-    fetchingDaily || fetchingSource || fetchingChannelCollections || fetchingOperational;
+    fetchingDaily || fetchingChannelCollections || fetchingOperational;
 
   const handleRefresh = async () => {
     await Promise.all([
       refetchDaily(),
-      refetchSource(),
       refetchChannelCollections(),
       refetchOperational(),
     ]);
   };
 
-  const isLoading = loadingDaily || loadingSource;
+  const isLoading = loadingDaily || loadingChannelCollections;
 
   return (
     <div className="space-y-6 text-start">
+      {/* Official Print Header */}
+      <PrintReportHeader
+        title={t('nav.reports')}
+        subtitle={
+          isSingleDay
+            ? formatDateHuman(from, lang)
+            : `${formatDateHuman(from, lang)} ➔ ${formatDateHuman(to, lang)}`
+        }
+        meta={[
+          {
+            label: lang === 'ar' ? 'الفترة' : 'Periode',
+            value: isSingleDay ? from : `${from} ➔ ${to}`,
+          },
+          {
+            label: t('report.kpiOccupancy'),
+            value: `${kpis.occupancyPercent}% (${kpis.totalOccupied} ${t('report.roomNights')})`,
+          },
+          ...(activePaymentFilterLabel
+            ? [
+                {
+                  label: t('common.filter'),
+                  value: activePaymentFilterLabel,
+                },
+              ]
+            : []),
+        ]}
+      />
+
       {/* Header & Print/Export Bar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-navy">{t('nav.reports')}</h1>
           <p className="text-xs text-muted mt-1 font-mono">
@@ -1114,7 +1535,7 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Navigation Tabs between General Reports & Unit Revenue */}
-      <div className="flex items-center gap-2 border-b border-line pb-3">
+      <div className="flex items-center gap-2 border-b border-line pb-3 no-print">
         <Link
           to="/reports"
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-navy text-white shadow-xs"
@@ -1132,7 +1553,7 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Period Picker */}
-      <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3">
+      <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3 no-print">
         <div className="flex items-center gap-2 flex-wrap">
           {(['today', 'yesterday', 'singleDay', 'thisMonth', 'lastMonth', 'thisQuarter', 'thisYear', 'custom'] as PeriodMode[]).map(
             (mode) => (
@@ -1238,7 +1659,7 @@ export const ReportsPage: React.FC = () => {
       ) : (
         <div className="space-y-6">
           {/* KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 print-grid-5 print-avoid-break">
             <StatCard
               title={t('report.kpiRevenue')}
               value={formatIDR(kpis.totalRevenue)}
@@ -1269,7 +1690,7 @@ export const ReportsPage: React.FC = () => {
             />
           </div>
 
-          {/* Executive Section: Unified Statement of Collections by Channel & App (بيان المقبوضات الفعلي الموحد) */}
+          {/* Executive Section: Unified Statement of Collections by Payment Method & App */}
           <AppChannelsRevenueReport
             items={channelReportItems}
             totalCollected={channelTotalCollected > 0 ? channelTotalCollected : kpis.totalReceived}
@@ -1281,17 +1702,19 @@ export const ReportsPage: React.FC = () => {
                 : `${formatDateHuman(from, lang)} ➔ ${formatDateHuman(to, lang)}`
             }
             periodMode={periodMode}
-            isLoading={loadingDaily || loadingSource || loadingChannelCollections}
+            isLoading={loadingDaily || loadingChannelCollections}
+            activeChannelCode={activeChannelCode}
+            onSelectChannel={handleSelectChannelFromSummary}
           />
 
           {/* Charts Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print-grid-2 print-avoid-break">
             {/* Occupancy Line Chart */}
-            <Card>
+            <Card className="print-avoid-break">
               <h3 className="text-sm font-bold text-navy mb-4">
                 📈 {t('report.dailyOccupancyChart')}
               </h3>
-              <div className="h-64 w-full">
+              <div className="h-64 w-full print-chart-box">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={occupancyChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -1315,11 +1738,11 @@ export const ReportsPage: React.FC = () => {
             </Card>
 
             {/* Revenue Bar Chart */}
-            <Card>
+            <Card className="print-avoid-break">
               <h3 className="text-sm font-bold text-navy mb-4">
                 📊 {t('report.dailyRevenueChart')}
               </h3>
-              <div className="h-64 w-full">
+              <div className="h-64 w-full print-chart-box">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={revenueChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -1411,75 +1834,263 @@ export const ReportsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* View Filters Bar: Tabs, Search, and Density Toggle */}
+            {/* View Filters Bar: Units, Search, Density, and Payment Method / Specific App Filter */}
             {operationalReport && (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 mb-3 p-2 bg-stone/30 rounded-xl border border-line">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setUnitViewFilter('occupied')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                      unitViewFilter === 'occupied'
-                        ? 'bg-navy text-white shadow-xs'
-                        : 'bg-white text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    {t('report.filterOccupiedOnly')} ({operationalReport.inHouseCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUnitViewFilter('occupied_villas')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                      unitViewFilter === 'occupied_villas'
-                        ? 'bg-navy text-white shadow-xs'
-                        : 'bg-white text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    {t('report.filterOccupiedVillasOnly')} ({operationalReport.occupiedVillaCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUnitViewFilter('occupied_rooms')}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                      unitViewFilter === 'occupied_rooms'
-                        ? 'bg-navy text-white shadow-xs'
-                        : 'bg-white text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    {t('report.filterOccupiedRoomsOnly')} ({operationalReport.occupiedRoomCount})
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Search box */}
-                  <div className="relative flex-1 sm:w-56">
-                    <Input
-                      type="text"
-                      placeholder={t('report.searchUnitOrGuest')}
-                      value={unitSearch}
-                      onChange={(e) => setUnitSearch(e.target.value)}
-                      className="h-8 text-xs ps-8 bg-white"
-                    />
-                    <span className="absolute start-2.5 top-2 text-muted text-xs pointer-events-none">
-                      🔍
-                    </span>
+              <div className="space-y-2.5 mb-3">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-2 bg-stone/30 rounded-xl border border-line no-print">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setUnitViewFilter('occupied')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                        unitViewFilter === 'occupied'
+                          ? 'bg-navy text-white shadow-xs'
+                          : 'bg-white text-muted hover:text-ink border border-line'
+                      }`}
+                    >
+                      {t('report.filterOccupiedOnly')} ({operationalReport.inHouseCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUnitViewFilter('occupied_villas')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                        unitViewFilter === 'occupied_villas'
+                          ? 'bg-navy text-white shadow-xs'
+                          : 'bg-white text-muted hover:text-ink border border-line'
+                      }`}
+                    >
+                      {t('report.filterOccupiedVillasOnly')} ({operationalReport.occupiedVillaCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUnitViewFilter('occupied_rooms')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                        unitViewFilter === 'occupied_rooms'
+                          ? 'bg-navy text-white shadow-xs'
+                          : 'bg-white text-muted hover:text-ink border border-line'
+                      }`}
+                    >
+                      {t('report.filterOccupiedRoomsOnly')} ({operationalReport.occupiedRoomCount})
+                    </button>
                   </div>
 
-                  {/* Density Toggle (أسطر صغيرة / أسطر عادية) */}
-                  <button
-                    type="button"
-                    onClick={() => setIsDense(!isDense)}
-                    className={`px-2.5 py-1 h-8 rounded-lg text-xs font-bold border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-                      isDense
-                        ? 'bg-navy text-white border-navy shadow-xs'
-                        : 'bg-white text-navy border-line hover:bg-mist'
-                    }`}
-                    title={isDense ? t('report.denseView') : t('report.comfortableView')}
-                  >
-                    <span>{isDense ? '📏' : '📐'}</span>
-                    <span>{isDense ? t('report.denseView') : t('report.comfortableView')}</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {/* Search box */}
+                    <div className="relative flex-1 sm:w-56">
+                      <Input
+                        type="text"
+                        placeholder={t('report.searchUnitOrGuest')}
+                        value={unitSearch}
+                        onChange={(e) => setUnitSearch(e.target.value)}
+                        className="h-8 text-xs ps-8 bg-white"
+                      />
+                      <span className="absolute start-2.5 top-2 text-muted text-xs pointer-events-none">
+                        🔍
+                      </span>
+                    </div>
+
+                    {/* Density Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setIsDense(!isDense)}
+                      className={`px-2.5 py-1 h-8 rounded-lg text-xs font-bold border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                        isDense
+                          ? 'bg-navy text-white border-navy shadow-xs'
+                          : 'bg-white text-navy border-line hover:bg-mist'
+                      }`}
+                      title={isDense ? t('report.denseView') : t('report.comfortableView')}
+                    >
+                      <span>{isDense ? '📏' : '📐'}</span>
+                      <span>{isDense ? t('report.denseView') : t('report.comfortableView')}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Payment Method & Specific App Filter Bar */}
+                <div className="p-2.5 bg-mist/60 rounded-xl border border-line space-y-2 no-print">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-navy me-1">
+                      💳 {t('report.paymentFilterLabel')}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethodFilter('all');
+                        setSelectedAppFilter('all');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                        paymentMethodFilter === 'all'
+                          ? 'bg-navy text-white border-navy shadow-xs'
+                          : 'bg-white text-muted hover:text-ink border-line'
+                      }`}
+                    >
+                      <span>{t('report.filterPaymentAll')}</span>
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({paymentFilterStats.allCount})
+                      </span>
+                      <span className="font-mono text-[11px]">
+                        {formatIDR(paymentFilterStats.allTotal)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethodFilter('cash');
+                        setSelectedAppFilter('all');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                        paymentMethodFilter === 'cash'
+                          ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                          : 'bg-white text-emerald-800 hover:bg-emerald-50 border-emerald-200'
+                      }`}
+                    >
+                      <span>💵 {t('report.filterPaymentCash')}</span>
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({paymentFilterStats.cashCount})
+                      </span>
+                      <span className="font-mono text-[11px]">
+                        {formatIDR(paymentFilterStats.cashTotal)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethodFilter('transfer');
+                        setSelectedAppFilter('all');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                        paymentMethodFilter === 'transfer'
+                          ? 'bg-blue-700 text-white border-blue-700 shadow-xs'
+                          : 'bg-white text-blue-800 hover:bg-blue-50 border-blue-200'
+                      }`}
+                    >
+                      <span>🏦 {t('report.filterPaymentTransfer')}</span>
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({paymentFilterStats.transferCount})
+                      </span>
+                      <span className="font-mono text-[11px]">
+                        {formatIDR(paymentFilterStats.transferTotal)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethodFilter('app');
+                        setSelectedAppFilter('all');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                        paymentMethodFilter === 'app'
+                          ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                          : 'bg-white text-purple-800 hover:bg-purple-50 border-purple-200'
+                      }`}
+                    >
+                      <span>📱 {t('report.filterPaymentApp')}</span>
+                      <span className="font-mono text-[10px] opacity-80">
+                        ({paymentFilterStats.appCount})
+                      </span>
+                      <span className="font-mono text-[11px]">
+                        {formatIDR(paymentFilterStats.appTotal)}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Specific Application Sub-Filter Chips */}
+                  {(paymentMethodFilter === 'app' || paymentFilterStats.appOptions.some((a) => a.count > 0)) && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-line/60">
+                      <span className="text-[11px] font-bold text-muted me-1">
+                        📱 {t('report.appSubFilterLabel')}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethodFilter('app');
+                          setSelectedAppFilter('all');
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
+                          paymentMethodFilter === 'app' && selectedAppFilter === 'all'
+                            ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                            : 'bg-white text-muted hover:text-ink border-line'
+                        }`}
+                      >
+                        {t('report.allApps')} ({paymentFilterStats.appCount})
+                      </button>
+
+                      {paymentFilterStats.appOptions.map((appOpt) => {
+                        const isAppActive =
+                          paymentMethodFilter === 'app' && selectedAppFilter === appOpt.code;
+                        return (
+                          <button
+                            key={appOpt.code}
+                            type="button"
+                            onClick={() => {
+                              setPaymentMethodFilter('app');
+                              setSelectedAppFilter(appOpt.code);
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
+                              isAppActive
+                                ? 'text-white shadow-xs'
+                                : 'bg-white text-ink hover:bg-stone/40 border-line'
+                            }`}
+                            style={
+                              isAppActive
+                                ? { backgroundColor: appOpt.color, borderColor: appOpt.color }
+                                : undefined
+                            }
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full inline-block shrink-0"
+                              style={{ backgroundColor: isAppActive ? '#ffffff' : appOpt.color }}
+                            />
+                            <span>{appOpt.label}</span>
+                            <span className="font-mono text-[10px] opacity-80">
+                              ({appOpt.count})
+                            </span>
+                            {appOpt.total > 0 && (
+                              <span className="font-mono text-[10px]">
+                                • {formatIDR(appOpt.total)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Active Payment Filter Banner (visible on BOTH screen & print) */}
+                {activePaymentFilterLabel && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-navy/5 border border-navy/20 text-xs print-row">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-navy">{t('common.filter')}:</span>
+                      <span className="px-2 py-0.5 rounded-md bg-navy text-white font-bold">
+                        {activePaymentFilterLabel}
+                      </span>
+                      <span className="text-muted">
+                        ({filteredRows.length} {t('nav.bookings')})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-emerald-800 font-mono">
+                        {t('report.filteredTotalLabel')}: {formatIDR(filteredSummary.grandTotal)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethodFilter('all');
+                          setSelectedAppFilter('all');
+                        }}
+                        className="no-print text-[11px] font-bold text-danger hover:underline"
+                      >
+                        ✕ {t('common.reset')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1491,8 +2102,8 @@ export const ReportsPage: React.FC = () => {
               <EmptyState title={t('today.noOccupiedUnits')} className="py-6" />
             ) : (
               <div className="space-y-4">
-                <div className="overflow-x-auto border border-line rounded-xl">
-                  <table className="w-full text-start text-sm">
+                <div className="overflow-x-auto border border-line rounded-xl print-table-wrap">
+                  <table className="w-full text-start text-sm print-table-dense">
                     <thead className="bg-stone/60 text-muted uppercase font-bold border-b border-line sticky top-0 backdrop-blur z-10">
                       <tr>
                         <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('booking.unit')}</th>
@@ -1500,7 +2111,7 @@ export const ReportsPage: React.FC = () => {
                         <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('booking.guest')}</th>
                         <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('booking.code')}</th>
                         <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('booking.checkIn')} / {t('booking.checkOut')}</th>
-                        <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('booking.source')}</th>
+                        <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold' : 'px-4 py-3 text-start text-xs font-semibold'}>{t('report.sourceOrMethodHeader')}</th>
                         <th className={isDense ? 'px-2.5 py-1.5 text-[10px] text-start font-bold bg-gold/15 text-navy' : 'px-4 py-3 text-start text-xs font-semibold bg-gold/10 text-navy'}>
                           {isSingleDay ? t('report.collectedToday') : t('report.collectedInPeriod')}
                         </th>
@@ -1512,7 +2123,9 @@ export const ReportsPage: React.FC = () => {
                       {filteredRows.length === 0 ? (
                         <tr>
                           <td colSpan={9} className="py-12 text-center text-xs text-muted font-medium bg-mist/20">
-                            {t('today.noOccupiedUnits')}
+                            {paymentMethodFilter !== 'all'
+                              ? t('report.noMatchingPayments')
+                              : t('today.noOccupiedUnits')}
                           </td>
                         </tr>
                       ) : (
@@ -1533,7 +2146,7 @@ export const ReportsPage: React.FC = () => {
                               <td className={tdClass}>
                                 <div className="flex items-center gap-1.5">
                                   <span className="font-bold text-navy text-xs">
-                                    {r.unitName}
+                                    {formatUnitNameForLang(r.unitName, lang)}
                                   </span>
                                   <Badge
                                     variant={isVilla ? 'gold' : isChildRoom ? 'info' : 'navy'}
@@ -1606,7 +2219,7 @@ export const ReportsPage: React.FC = () => {
                             <td className={tdClass}>
                               <div className="flex items-center gap-1.5">
                                 <span className="font-bold text-navy text-xs">
-                                  {r.unitName}
+                                  {formatUnitNameForLang(r.unitName, lang)}
                                 </span>
                                 <Badge
                                   variant={isVilla ? 'gold' : isChildRoom ? 'info' : 'navy'}
@@ -1629,7 +2242,7 @@ export const ReportsPage: React.FC = () => {
                                     <span>🔄</span>
                                     <span>
                                       {lang === 'ar'
-                                        ? `انتقال من ${r.transferFromUnit}`
+                                        ? `انتقال من ${formatUnitNameForLang(r.transferFromUnit, lang)}`
                                         : `Pindah dari ${r.transferFromUnit}`}
                                     </span>
                                   </span>
@@ -1674,7 +2287,7 @@ export const ReportsPage: React.FC = () => {
                             </td>
 
                             {/* 4. Booking Code */}
-                            <td className={`${tdClass} font-mono font-bold text-navy`}>
+                            <td className={`${tdClass} font-mono font-bold text-navy print-nowrap`}>
                               {r.bookingId ? (
                                 <span
                                   onClick={() => navigate(`/bookings/${r.bookingId}`)}
@@ -1704,14 +2317,55 @@ export const ReportsPage: React.FC = () => {
                               )}
                             </td>
 
-                            {/* 6. Source */}
+                            {/* 6. Source / Payment Method (shows Cash/Transfer instead of Walk-in) */}
                             <td className={tdClass}>
-                              <span
-                                className="px-1.5 py-0.2 rounded text-[10px] font-bold text-white shadow-2xs"
-                                style={{ backgroundColor: sourceColorMap.get(r.sourceCode) || '#536275' }}
-                              >
-                                {sourceLabelMap.get(r.sourceCode) || r.sourceCode}
-                              </span>
+                              {!r.sourceCode || r.sourceCode === 'walk_in' ? (
+                                (() => {
+                                  const methods = Array.from(
+                                    new Set(r.payments.map((p) => (p.method || '').toLowerCase()))
+                                  );
+                                  if (methods.length === 0) {
+                                    return (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-stone/60 text-muted border border-line">
+                                        {lang === 'ar' ? 'كاش / تحويل' : 'Tunai / Transfer'}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {methods.map((m) => (
+                                        <span
+                                          key={m}
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold shadow-2xs ${
+                                            m === 'cash'
+                                              ? 'bg-emerald-600 text-white'
+                                              : m === 'transfer'
+                                              ? 'bg-blue-600 text-white'
+                                              : m === 'app'
+                                              ? 'bg-purple-600 text-white'
+                                              : 'bg-slate-600 text-white'
+                                          }`}
+                                        >
+                                          {m === 'cash'
+                                            ? `💵 ${t('report.channelCashLabel')}`
+                                            : m === 'transfer'
+                                            ? `🏦 ${t('report.channelTransferLabel')}`
+                                            : m === 'app'
+                                            ? `📱 ${t('paymentMethod.app')}`
+                                            : t('report.channelOtherLabel')}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  );
+                                })()
+                              ) : (
+                                <span
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow-2xs"
+                                  style={{ backgroundColor: sourceColorMap.get(r.sourceCode) || '#536275' }}
+                                >
+                                  📱 {sourceLabelMap.get(r.sourceCode) || r.sourceCode}
+                                </span>
+                              )}
                             </td>
 
                             {/* 7. Collected Today / In Period */}
@@ -1760,7 +2414,9 @@ export const ReportsPage: React.FC = () => {
                                 )}
                                 {r.transferFromUnit && (
                                   <span className="text-[9px] text-purple-700 bg-purple-50 border border-purple-200 px-1 py-0.2 rounded font-sans">
-                                    {lang === 'ar' ? `(مسدد في ${r.transferFromUnit})` : `(Lunas di ${r.transferFromUnit})`}
+                                    {lang === 'ar'
+                                      ? `(مسدد في ${formatUnitNameForLang(r.transferFromUnit, lang)})`
+                                      : `(Lunas di ${r.transferFromUnit})`}
                                   </span>
                                 )}
                               </div>
@@ -1778,8 +2434,8 @@ export const ReportsPage: React.FC = () => {
                 </div>
 
                 {/* Summary Bar - Matching Excel Image 2 */}
-                <div className="p-4 rounded-xl bg-slate-900 text-white shadow-sm border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-700/60 pb-2 flex-wrap gap-2">
+                <div className="p-4 rounded-xl bg-slate-900 text-white shadow-sm border border-slate-800 space-y-3 print-avoid-break">
+                  <div className="flex items-center justify-between border-b border-slate-700/60 pb-2 flex-wrap gap-2 print-row">
                     <span className="font-bold text-xs uppercase tracking-wider text-gold-light flex items-center gap-2">
                       <span>📊</span>
                       <span>
@@ -1793,34 +2449,38 @@ export const ReportsPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-start">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-start print-grid-4">
                     <div className="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700">
-                      <span className="text-[11px] text-slate-400 block mb-0.5">💵 {t('paymentMethod.cash')}</span>
+                      <span className="text-[11px] text-slate-400 block mb-0.5">💵 {t('report.channelCashLabel')}</span>
                       <span className="font-mono text-sm font-bold text-emerald-400">
-                        {formatIDR(operationalReport.summary.totalCash)}
+                        {formatIDR(filteredSummary.totalCash)}
                       </span>
                     </div>
 
                     <div className="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700">
-                      <span className="text-[11px] text-slate-400 block mb-0.5">🏦 {t('paymentMethod.transfer')}</span>
+                      <span className="text-[11px] text-slate-400 block mb-0.5">🏦 {t('report.channelTransferLabel')}</span>
                       <span className="font-mono text-sm font-bold text-blue-400">
-                        {formatIDR(operationalReport.summary.totalTransfer)}
+                        {formatIDR(filteredSummary.totalTransfer)}
                       </span>
                     </div>
 
                     <div className="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700">
-                      <span className="text-[11px] text-slate-400 block mb-0.5">📱 {t('paymentMethod.app')}</span>
+                      <span className="text-[11px] text-slate-400 block mb-0.5">📱 {t('report.filterPaymentApp')}</span>
                       <span className="font-mono text-sm font-bold text-purple-400">
-                        {formatIDR(operationalReport.summary.totalApp)}
+                        {formatIDR(filteredSummary.totalApp)}
                       </span>
                     </div>
 
                     <div className="p-2.5 rounded-lg bg-gold/15 border border-gold/40">
                       <span className="text-[11px] text-gold-light block mb-0.5">
-                        💰 {isSingleDay ? t('report.collectedToday') : t('report.collectedInPeriod')}
+                        💰 {activePaymentFilterLabel
+                          ? t('report.filteredTotalLabel')
+                          : isSingleDay
+                          ? t('report.collectedToday')
+                          : t('report.collectedInPeriod')}
                       </span>
                       <span className="font-mono text-sm font-black text-gold">
-                        {formatIDR(operationalReport.summary.grandTotal)}
+                        {formatIDR(filteredSummary.grandTotal)}
                       </span>
                     </div>
                   </div>
@@ -1840,21 +2500,20 @@ export const ReportsPage: React.FC = () => {
                 </span>
               </h3>
             </div>
-            <div className="overflow-x-auto">
-              <Table>
-                <Thead>
-                  <Tr>
-                    <Th>{t('report.date')}</Th>
-                    <Th>{t('report.occupiedRooms')}</Th>
-                    <Th>{t('report.kpiOccupancy')}</Th>
-                    <Th>{t('report.kpiRevenue')}</Th>
-                    <Th>{t('paymentMethod.cash')}</Th>
-                    <Th>{t('paymentMethod.transfer')}</Th>
-                    <Th>{t('report.appAndOther')}</Th>
-                    <Th>{t('report.totalReceived')}</Th>
-                    <Th>{t('report.adr')}</Th>
-                  </Tr>
-                </Thead>
+            <Table className="print-table-dense">
+              <Thead>
+                <Tr>
+                  <Th>{t('report.date')}</Th>
+                  <Th>{t('report.occupiedRooms')}</Th>
+                  <Th>{t('report.kpiOccupancy')}</Th>
+                  <Th>{t('report.kpiRevenue')}</Th>
+                  <Th>{t('paymentMethod.cash')}</Th>
+                  <Th>{t('paymentMethod.transfer')}</Th>
+                  <Th>{t('report.appAndOther')}</Th>
+                  <Th>{t('report.totalReceived')}</Th>
+                  <Th>{t('report.adr')}</Th>
+                </Tr>
+              </Thead>
                 <Tbody>
                   {[...daily].reverse().map((d) => {
                     const cap = Math.max(0, d.rooms_total - d.rooms_blocked);
@@ -1890,32 +2549,31 @@ export const ReportsPage: React.FC = () => {
                             {occPct}%
                           </span>
                         </Td>
-                        <Td className="font-bold text-ink whitespace-nowrap font-mono text-xs">
+                        <Td className="font-bold text-ink whitespace-nowrap font-mono text-xs print-nowrap">
                           {formatIDRWithCommas(Math.round(Number(d.revenue || 0)))}
                         </Td>
-                        <Td className="text-xs text-muted whitespace-nowrap font-mono">
+                        <Td className="text-xs text-muted whitespace-nowrap font-mono print-nowrap">
                           {Number(d.paid_cash) > 0 ? formatIDRWithCommas(Number(d.paid_cash)) : '—'}
                         </Td>
-                        <Td className="text-xs text-muted whitespace-nowrap font-mono">
+                        <Td className="text-xs text-muted whitespace-nowrap font-mono print-nowrap">
                           {Number(d.paid_transfer) > 0 ? formatIDRWithCommas(Number(d.paid_transfer)) : '—'}
                         </Td>
-                        <Td className="text-xs text-muted whitespace-nowrap font-mono">
+                        <Td className="text-xs text-muted whitespace-nowrap font-mono print-nowrap">
                           {Number(d.paid_app) + Number(d.paid_other) > 0
                             ? formatIDRWithCommas(Number(d.paid_app) + Number(d.paid_other))
                             : '—'}
                         </Td>
-                        <Td className="font-bold text-navy whitespace-nowrap font-mono text-xs">
+                        <Td className="font-bold text-navy whitespace-nowrap font-mono text-xs print-nowrap">
                           {dayTotalReceived > 0 ? formatIDRWithCommas(dayTotalReceived) : '—'}
                         </Td>
-                        <Td className="text-xs text-muted whitespace-nowrap font-mono">
+                        <Td className="text-xs text-muted whitespace-nowrap font-mono print-nowrap">
                           {adr > 0 ? formatIDRWithCommas(adr) : '—'}
                         </Td>
                       </Tr>
                     );
                   })}
                 </Tbody>
-              </Table>
-            </div>
+            </Table>
           </Card>
 
           {/* Monthly Summary Table */}

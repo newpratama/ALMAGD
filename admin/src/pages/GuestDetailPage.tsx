@@ -102,7 +102,7 @@ export const GuestDetailPage: React.FC = () => {
       )}
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print-grid-2 print-avoid-break">
         <StatCard
           title={t('guest.staysCount')}
           value={staysCount}

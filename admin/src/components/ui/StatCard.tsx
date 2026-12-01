@@ -27,15 +27,15 @@ export const StatCard: React.FC<StatCardProps> = ({
 
   return (
     <div
-      className={`bg-white rounded-xl border border-line shadow-sm p-4 sm:p-5 flex items-start justify-between gap-4 text-start ${className}`}
+      className={`bg-white rounded-xl border border-line shadow-sm p-4 sm:p-5 flex items-start justify-between gap-4 text-start print-stat-card ${className}`}
     >
-      <div className="space-y-1">
-        <p className="text-xs sm:text-sm font-medium text-muted">{title}</p>
-        <p className="text-xl sm:text-2xl font-bold tracking-tight text-ink">{value}</p>
-        {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
+      <div className="space-y-1 min-w-0">
+        <p className="text-xs sm:text-sm font-medium text-muted print-stat-title">{title}</p>
+        <p className="text-xl sm:text-2xl font-bold tracking-tight text-ink print-stat-value">{value}</p>
+        {subtitle && <p className="text-xs text-muted mt-0.5 print-stat-subtitle">{subtitle}</p>}
       </div>
       {icon && (
-        <div className={`p-2.5 rounded-lg flex items-center justify-center shrink-0 ${iconBg}`}>
+        <div className={`p-2.5 rounded-lg flex items-center justify-center shrink-0 print-stat-icon ${iconBg}`}>
           {icon}
         </div>
       )}

@@ -1,5 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { nightsBetween } from '../lib/dates';
+import {
+  buildChannelBreakdown,
+  type ChannelBreakdownBucket,
+} from '../lib/reportChannels';
 
 export interface DailyReportRow {
   day: string;
@@ -24,6 +29,13 @@ export interface SourceReportRow {
 
 export interface ChannelCollectionSummary {
   bySource: Record<string, number>;
+  buckets: ChannelBreakdownBucket[];
+  totalsByCategory: {
+    cash: number;
+    transfer: number;
+    app: number;
+    other: number;
+  };
   total: number;
 }
 
@@ -53,23 +65,28 @@ export async function fetchReportChannelCollections(from: string, to: string): P
   if (!supabase) throw new Error('Supabase not configured');
   const { data, error } = await supabase
     .from('payments')
-    .select('amount, method, paid_on, bookings(source_code)')
+    .select('amount, method, paid_on, booking_id, bookings(id, source_code, check_in, check_out)')
     .gte('paid_on', from)
     .lte('paid_on', to);
 
   if (error) throw error;
 
-  const bySource: Record<string, number> = {};
-  let total = 0;
+  const normalized = (data || []).map((p) => {
+    const b = p.bookings as any;
+    const nights =
+      b?.check_in && b?.check_out
+        ? Math.max(1, nightsBetween(b.check_in, b.check_out))
+        : 0;
+    return {
+      amount: Number(p.amount || 0),
+      method: p.method,
+      bookingId: p.booking_id || b?.id || null,
+      sourceCode: b?.source_code || 'walk_in',
+      nights,
+    };
+  });
 
-  for (const p of data || []) {
-    const src = (p.bookings as any)?.source_code || 'walk_in';
-    const amt = Number(p.amount || 0);
-    bySource[src] = (bySource[src] || 0) + amt;
-    total += amt;
-  }
-
-  return { bySource, total };
+  return buildChannelBreakdown(normalized);
 }
 
 export function useReportDaily(from: string, to: string, options?: { enabled?: boolean }) {

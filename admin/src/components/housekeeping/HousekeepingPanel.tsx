@@ -46,8 +46,8 @@ export const HousekeepingPanel: React.FC = () => {
   }, [units, hkMap, filter]);
 
   return (
-    <div className="bg-surface rounded-2xl border border-divider shadow-card p-4 transition-all">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="bg-surface rounded-2xl border border-divider shadow-card p-4 transition-all print-card print-avoid-break">
+      <div className="flex items-center justify-between flex-wrap gap-3 print-row">
         <div className="flex items-center gap-2">
           <span className="text-xl">🧹</span>
           <div>
@@ -60,8 +60,17 @@ export const HousekeepingPanel: React.FC = () => {
           </div>
         </div>
 
+        {/* Print-only compact housekeeping status summary */}
+        <div className="print-only text-xs font-semibold text-ink">
+          <span>🧹 {t('housekeeping.dirty')}: <strong>{counts.dirty}</strong></span>
+          <span className="mx-2">|</span>
+          <span>🧼 {t('housekeeping.cleaning')}: <strong>{counts.cleaning}</strong></span>
+          <span className="mx-2">|</span>
+          <span>✨ {t('housekeeping.clean')}: <strong>{counts.clean}</strong></span>
+        </div>
+
         {/* Quick summary pills */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap no-print">
           <button
             type="button"
             onClick={() => {

@@ -51,12 +51,12 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
     booking.source_code;
 
   return (
-    <div className="relative w-full max-w-4xl mx-auto bg-white p-6 sm:p-8 text-ink text-start font-sans border border-line rounded-xl shadow-xs print:border-none print:shadow-none print:p-[10mm_12mm] print:m-0 overflow-hidden">
+    <div className="booking-receipt-print relative w-full max-w-4xl mx-auto bg-white p-6 sm:p-8 text-ink text-start font-sans border border-line rounded-xl shadow-xs print:border-none print:shadow-none print:p-0 print:m-0 overflow-hidden print:overflow-visible">
       {/* 1. Header with Brand Identity */}
-      <div className="relative border-b-2 border-navy/90 pb-4 mb-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="relative border-b-2 border-navy/90 pb-4 mb-5 print-avoid-break">
+        <div className="flex flex-col lg:flex-row print:flex-row lg:items-center print:items-center justify-between gap-4">
           {/* Dual Brand Logos & Address (LTR aligned for logos) */}
-          <div className="flex items-center gap-3.5 flex-wrap sm:flex-nowrap" dir="ltr">
+          <div className="flex items-center gap-3.5 flex-wrap sm:flex-nowrap print:flex-nowrap" dir="ltr">
             {/* Brand Logos */}
             <div className="flex items-center gap-3 shrink-0">
               <img
@@ -90,7 +90,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
           </div>
 
           {/* Voucher Title & Number */}
-          <div className="text-start lg:text-end flex flex-col items-start lg:items-end shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+          <div className="text-start lg:text-end print:text-end flex flex-col items-start lg:items-end print:items-end shrink-0 pt-2 lg:pt-0 print:pt-0 border-t lg:border-t-0 print:border-t-0 border-slate-100">
             <div className="inline-flex items-center gap-1.5 bg-navy text-white text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider px-3 py-1 rounded-md shadow-xs">
               <span>🏛️</span>
               <span>{t('booking.receiptTitle')}</span>
@@ -111,7 +111,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
       </div>
 
       {/* 2. Guest & Reservation Information (2-Column Grid) */}
-      <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+      <div className="relative grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-4 mb-6 print-avoid-break">
         {/* Guest Details */}
         <div className="p-4 rounded-xl bg-stone/25 border border-line text-xs space-y-2.5">
           <h2 className="font-bold text-navy uppercase text-[11px] tracking-wider border-b border-line pb-2 flex items-center justify-between">
@@ -213,7 +213,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
       </div>
 
       {/* 3. Itemized Financial Table */}
-      <div className="relative mb-6 border border-line rounded-xl overflow-hidden shadow-xs">
+      <div className="relative mb-6 border border-line rounded-xl overflow-hidden print:overflow-visible shadow-xs">
         <table className="w-full text-xs text-start border-collapse">
           <thead>
             <tr className="bg-navy text-white">
@@ -303,7 +303,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
         </table>
 
         {/* Financial Summary Footer */}
-        <div className="bg-stone/30 border-t-2 border-line p-4 flex flex-col sm:flex-row items-end sm:items-center justify-between gap-4 text-xs">
+        <div className="bg-stone/30 border-t-2 border-line p-4 flex flex-col sm:flex-row print:flex-row items-end sm:items-center print:items-center justify-between gap-4 text-xs print-avoid-break">
           <div className="flex items-center gap-2">
             <span className="font-bold text-navy">{t('common.status')}:</span>
             {isPaidInFull ? (
@@ -345,7 +345,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
       </div>
 
       {/* 4. Terms and House Rules */}
-      <div className="relative p-3.5 rounded-xl border border-line bg-stone/20 text-[11px] text-muted space-y-1 mb-8">
+      <div className="relative p-3.5 rounded-xl border border-line bg-stone/20 text-[11px] text-muted space-y-1 mb-8 print-avoid-break">
         <h3 className="font-bold text-navy uppercase text-[10px] tracking-wider flex items-center gap-1.5">
           <span>📋</span>
           <span>{t('booking.receiptTerms')}:</span>
@@ -356,7 +356,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
       </div>
 
       {/* 5. Signatures & Manual Stamp Section */}
-      <div className="relative grid grid-cols-2 gap-8 text-center text-xs pt-4 mb-6">
+      <div className="relative grid grid-cols-2 gap-8 text-center text-xs pt-4 mb-6 print-avoid-break">
         <div>
           <p className="font-semibold text-muted mb-16">{t('booking.receiptGuestSign')}</p>
           <div className="border-t border-ink/40 w-48 mx-auto pt-1 font-bold text-ink">

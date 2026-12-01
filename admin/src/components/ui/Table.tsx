@@ -6,7 +6,7 @@ export const Table: React.FC<React.TableHTMLAttributes<HTMLTableElement>> = ({
   ...props
 }) => {
   return (
-    <div className="w-full overflow-x-auto border border-line rounded-xl bg-white shadow-sm">
+    <div className="w-full overflow-x-auto border border-line rounded-xl bg-white shadow-sm print-table-wrap">
       <table className={`w-full text-start text-sm ${className}`} {...props}>
         {children}
       </table>

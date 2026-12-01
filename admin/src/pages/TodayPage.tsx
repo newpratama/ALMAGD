@@ -24,6 +24,8 @@ import { StatusBadge } from '../components/booking/StatusBadge';
 import { PaymentStatusBadge } from '../components/booking/PaymentStatusBadge';
 import { HousekeepingBadge } from '../components/housekeeping/HousekeepingBadge';
 import { HousekeepingPanel } from '../components/housekeeping/HousekeepingPanel';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
+import { formatUnitNameForLang } from '../lib/reportChannels';
 import { setUnitHousekeepingStatus } from '../lib/housekeeping';
 import { useToast } from '../components/ui/Toast';
 import { useUnits } from '../api/units';
@@ -343,105 +345,190 @@ export const TodayPage: React.FC = () => {
   const isLoading = loadingArrivals || loadingDepartures || loadingInHouse;
 
   const handleExportDailyExcel = () => {
+    const isAr = lang === 'ar';
     const wb = XLSX.utils.book_new();
 
-    // Sheet 1: Ringkasan Harian (Summary)
-    const summaryRows = [
-      { 'Parameter': 'Tanggal / التاريخ', 'Nilai': selectedDate },
-      { 'Parameter': 'Tingkat Hunian / نسبة الإشغال', 'Nilai': `${occupancyPercent}% (${occupiedRoomsCount} / ${totalOperationalRooms})` },
-      { 'Parameter': 'Kedatangan / وصول اليوم', 'Nilai': arrivals.length },
-      { 'Parameter': 'Keberangkatan / مغادرة اليوم', 'Nilai': departures.length },
-      { 'Parameter': 'Tamu Menginap / الوحدات المشغولة', 'Nilai': inHouse.length },
-      { 'Parameter': 'Total Diterima / إجمالي المقبوضات (Rp)', 'Nilai': totalReceived },
-      { 'Parameter': 'Kas Tunai / نقد (Rp)', 'Nilai': cashTotal },
-      { 'Parameter': 'Transfer Bank / تحويل (Rp)', 'Nilai': transferTotal },
-      { 'Parameter': 'Aplikasi OTA / تطبيقات (Rp)', 'Nilai': appTotal },
-      { 'Parameter': 'Sisa Belum Lunas / الرصيد المتبقي (Rp)', 'Nilai': totalOutstanding },
-    ];
+    // Sheet 1: Daily Summary
+    const summaryRows = isAr
+      ? [
+          { 'البند': 'التاريخ', 'القيمة': selectedDate },
+          { 'البند': 'نسبة الإشغال', 'القيمة': `${occupancyPercent}% (${occupiedRoomsCount} / ${totalOperationalRooms})` },
+          { 'البند': 'وصول اليوم', 'القيمة': arrivals.length },
+          { 'البند': 'مغادرة اليوم', 'القيمة': departures.length },
+          { 'البند': 'الوحدات المشغولة', 'القيمة': inHouse.length },
+          { 'البند': 'إجمالي المقبوضات (Rp)', 'القيمة': totalReceived },
+          { 'البند': 'كاش - نقدي (Rp)', 'القيمة': cashTotal },
+          { 'البند': 'تحويل بنكي (Rp)', 'القيمة': transferTotal },
+          { 'البند': 'التطبيقات (Rp)', 'القيمة': appTotal },
+          { 'البند': 'الرصيد المتبقي (Rp)', 'القيمة': totalOutstanding },
+        ]
+      : [
+          { 'Parameter': 'Tanggal', 'Nilai': selectedDate },
+          { 'Parameter': 'Tingkat Hunian', 'Nilai': `${occupancyPercent}% (${occupiedRoomsCount} / ${totalOperationalRooms})` },
+          { 'Parameter': 'Kedatangan', 'Nilai': arrivals.length },
+          { 'Parameter': 'Keberangkatan', 'Nilai': departures.length },
+          { 'Parameter': 'Tamu Menginap', 'Nilai': inHouse.length },
+          { 'Parameter': 'Total Diterima (Rp)', 'Nilai': totalReceived },
+          { 'Parameter': 'Tunai / Cash (Rp)', 'Nilai': cashTotal },
+          { 'Parameter': 'Transfer Bank (Rp)', 'Nilai': transferTotal },
+          { 'Parameter': 'Aplikasi OTA (Rp)', 'Nilai': appTotal },
+          { 'Parameter': 'Sisa Belum Lunas (Rp)', 'Nilai': totalOutstanding },
+        ];
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-    XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan Harian');
+    XLSX.utils.book_append_sheet(wb, wsSummary, isAr ? 'الملخص اليومي' : 'Ringkasan Harian');
 
-    // Sheet 2: Kedatangan (Arrivals)
+    // Sheet 2: Arrivals
     if (arrivals.length > 0) {
-      const arrRows = arrivals.map((b) => ({
-        'Kode Booking': b.code,
-        'Nama Tamu': b.guest_name || '—',
-        'Unit': b.unit_name,
-        'Check-in': b.check_in,
-        'Check-out': b.check_out,
-        'Malam': b.nights,
-        'Status': b.status,
-        'Total (Rp)': Number(b.total_amount || 0),
-        'Dibayar (Rp)': Number(b.paid || 0),
-        'Sisa (Rp)': Number(b.balance || 0),
-      }));
+      const arrRows = arrivals.map((b) =>
+        isAr
+          ? {
+              'رمز الحجز': b.code,
+              'اسم النزيل': b.guest_name || '—',
+              'الوحدة': formatUnitNameForLang(b.unit_name || '', lang),
+              'تاريخ الدخول': b.check_in,
+              'تاريخ الخروج': b.check_out,
+              'الليالي': b.nights,
+              'الحالة': t(`status.${b.status}`),
+              'الإجمالي (Rp)': Number(b.total_amount || 0),
+              'المدفوع (Rp)': Number(b.paid || 0),
+              'المتبقي (Rp)': Number(b.balance || 0),
+            }
+          : {
+              'Kode Booking': b.code,
+              'Nama Tamu': b.guest_name || '—',
+              'Unit': b.unit_name,
+              'Check-in': b.check_in,
+              'Check-out': b.check_out,
+              'Malam': b.nights,
+              'Status': t(`status.${b.status}`),
+              'Total (Rp)': Number(b.total_amount || 0),
+              'Dibayar (Rp)': Number(b.paid || 0),
+              'Sisa (Rp)': Number(b.balance || 0),
+            }
+      );
       const wsArr = XLSX.utils.json_to_sheet(arrRows);
-      XLSX.utils.book_append_sheet(wb, wsArr, 'Kedatangan');
+      XLSX.utils.book_append_sheet(wb, wsArr, isAr ? 'وصول اليوم' : 'Kedatangan');
     }
 
-    // Sheet 3: Keberangkatan (Departures)
+    // Sheet 3: Departures
     if (departures.length > 0) {
-      const depRows = departures.map((b) => ({
-        'Kode Booking': b.code,
-        'Nama Tamu': b.guest_name || '—',
-        'Unit': b.unit_name,
-        'Check-in': b.check_in,
-        'Check-out': b.check_out,
-        'Malam': b.nights,
-        'Status': b.status,
-        'Sisa (Rp)': Number(b.balance || 0),
-      }));
+      const depRows = departures.map((b) =>
+        isAr
+          ? {
+              'رمز الحجز': b.code,
+              'اسم النزيل': b.guest_name || '—',
+              'الوحدة': formatUnitNameForLang(b.unit_name || '', lang),
+              'تاريخ الدخول': b.check_in,
+              'تاريخ الخروج': b.check_out,
+              'الليالي': b.nights,
+              'الحالة': t(`status.${b.status}`),
+              'المتبقي (Rp)': Number(b.balance || 0),
+            }
+          : {
+              'Kode Booking': b.code,
+              'Nama Tamu': b.guest_name || '—',
+              'Unit': b.unit_name,
+              'Check-in': b.check_in,
+              'Check-out': b.check_out,
+              'Malam': b.nights,
+              'Status': t(`status.${b.status}`),
+              'Sisa (Rp)': Number(b.balance || 0),
+            }
+      );
       const wsDep = XLSX.utils.json_to_sheet(depRows);
-      XLSX.utils.book_append_sheet(wb, wsDep, 'Keberangkatan');
+      XLSX.utils.book_append_sheet(wb, wsDep, isAr ? 'مغادرة اليوم' : 'Keberangkatan');
     }
 
-    // Sheet 4: Unit Terisi (الفلل والغرف الممتلئة فقط)
+    // Sheet 4: Occupied Units
     if (inHouse.length > 0) {
-      const occRows = inHouse.map((b) => ({
-        'Unit / الوحدة': b.unit_name || '—',
-        'Jenis / التصنيف':
+      const occRows = inHouse.map((b) => {
+        const typeLabel =
           b.unit_kind === 'villa'
-            ? 'Villa Lengkap (فيلا بالكامل)'
+            ? t('today.wholeVillaBadge')
             : (b.unit_name || '').includes(' - ')
-            ? 'Kamar dalam Villa (غرفة ضمن فيلا)'
-            : 'Kamar Lepas (غرفة مستقلة)',
-        'Nama Tamu / النزيل': b.guest_name || '—',
-        'Telepon / الهاتف': b.guest_phone || '—',
-        'Kode Booking / رمز الحجز': b.code,
-        'Sumber / المصدر': b.source_code,
-        'Check-in / الدخول': b.check_in,
-        'Check-out / الخروج': b.check_out,
-        'Malam / الليالي': b.nights,
-        'Total (Rp) / الإجمالي': Number(b.total_amount || 0),
-        'Dibayar (Rp) / المدفوع': Number(b.paid || 0),
-        'Sisa (Rp) / المتبقي': Number(b.balance || 0),
-        'Status / الحالة': b.status,
-      }));
+            ? t('today.roomInVillaBadge')
+            : t('today.independentRoomBadge');
+
+        if (isAr) {
+          return {
+            'الوحدة': formatUnitNameForLang(b.unit_name || '—', lang),
+            'التصنيف': typeLabel,
+            'النزيل': b.guest_name || '—',
+            'الهاتف': b.guest_phone || '—',
+            'رمز الحجز': b.code,
+            'المصدر': b.source_code ? t(`source.${b.source_code}`) : '—',
+            'الدخول': b.check_in,
+            'الخروج': b.check_out,
+            'الليالي': b.nights,
+            'الإجمالي (Rp)': Number(b.total_amount || 0),
+            'المدفوع (Rp)': Number(b.paid || 0),
+            'المتبقي (Rp)': Number(b.balance || 0),
+            'الحالة': t(`status.${b.status}`),
+          };
+        }
+
+        return {
+          'Unit': b.unit_name || '—',
+          'Jenis': typeLabel,
+          'Nama Tamu': b.guest_name || '—',
+          'Telepon': b.guest_phone || '—',
+          'Kode Booking': b.code,
+          'Sumber': b.source_code ? t(`source.${b.source_code}`) : '—',
+          'Check-in': b.check_in,
+          'Check-out': b.check_out,
+          'Malam': b.nights,
+          'Total (Rp)': Number(b.total_amount || 0),
+          'Dibayar (Rp)': Number(b.paid || 0),
+          'Sisa (Rp)': Number(b.balance || 0),
+          'Status': t(`status.${b.status}`),
+        };
+      });
       const wsOcc = XLSX.utils.json_to_sheet(occRows);
-      XLSX.utils.book_append_sheet(wb, wsOcc, 'Unit Terisi (الممتلئة)');
+      XLSX.utils.book_append_sheet(wb, wsOcc, isAr ? 'الوحدات المشغولة' : 'Unit Terisi');
     }
 
-    // Sheet 5: Penerimaan (المقبوضات)
+    // Sheet 5: Payments Received
     if (todayPayments.length > 0) {
-      const payRows = todayPayments.map((p) => ({
-        'Kode Booking / رمز الحجز': p.booking?.code || '—',
-        'Nama Tamu / النزيل': p.booking?.guest?.full_name || '—',
-        'Unit / الوحدة': p.booking?.unit?.name || '—',
-        'Metode / طريقة الدفع':
+      const payRows = todayPayments.map((p) => {
+        const methodLabel =
           p.method === 'cash'
-            ? 'Tunai (نقداً)'
+            ? t('report.channelCashLabel')
             : p.method === 'transfer'
-            ? 'Transfer Bank (تحويل بنكي)'
-            : 'Aplikasi OTA (عبر التطبيق)',
-        'No Bukti / رقم السند': p.reference || '—',
-        'Tanggal Penerimaan / تاريخ الدخول': p.paid_on,
-        'Jumlah (Rp) / المبلغ': Number(p.amount || 0),
-      }));
+            ? t('report.channelTransferLabel')
+            : p.method === 'app'
+            ? t('paymentMethod.app')
+            : t('report.channelOtherLabel');
+
+        if (isAr) {
+          return {
+            'رمز الحجز': p.booking?.code || '—',
+            'النزيل': p.booking?.guest?.full_name || '—',
+            'الوحدة': formatUnitNameForLang(p.booking?.unit?.name || '—', lang),
+            'طريقة الدفع': methodLabel,
+            'رقم السند': p.reference || '—',
+            'تاريخ الدفع': p.paid_on,
+            'المبلغ (Rp)': Number(p.amount || 0),
+          };
+        }
+
+        return {
+          'Kode Booking': p.booking?.code || '—',
+          'Nama Tamu': p.booking?.guest?.full_name || '—',
+          'Unit': p.booking?.unit?.name || '—',
+          'Metode': methodLabel,
+          'No Bukti': p.reference || '—',
+          'Tanggal Penerimaan': p.paid_on,
+          'Jumlah (Rp)': Number(p.amount || 0),
+        };
+      });
       const wsPay = XLSX.utils.json_to_sheet(payRows);
-      XLSX.utils.book_append_sheet(wb, wsPay, 'Penerimaan (المقبوضات)');
+      XLSX.utils.book_append_sheet(wb, wsPay, isAr ? 'المقبوضات' : 'Penerimaan');
     }
 
-    XLSX.writeFile(wb, `almagd-daily-report-${selectedDate}.xlsx`);
+    const fileName = isAr
+      ? `تقرير_المجد_اليومي_${selectedDate}.xlsx`
+      : `almagd-daily-report-${selectedDate}.xlsx`;
+    XLSX.writeFile(wb, fileName);
   };
 
   const handlePrintDaily = () => {
@@ -451,18 +538,17 @@ export const TodayPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Print-Only Official Report Header */}
-      <div className="print-only mb-6 border-b-2 border-navy pb-4 text-start">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-black text-navy">ALMAGD — New Villa Pratama</h1>
-            <p className="text-sm font-bold text-ink mt-0.5">{t('report.villaDailyReport')}</p>
-          </div>
-          <div className="text-end text-xs text-muted">
-            <div>{t('report.date')}: <span className="font-bold text-ink">{selectedDate}</span></div>
-            <div>{t('stats.occupancy')}: <span className="font-bold text-navy">{occupiedRoomsCount} / {totalOperationalRooms} ({occupancyPercent}%)</span></div>
-          </div>
-        </div>
-      </div>
+      <PrintReportHeader
+        title={t('report.villaDailyReport')}
+        subtitle={formatDateHuman(selectedDate, lang)}
+        meta={[
+          { label: t('report.date'), value: selectedDate },
+          {
+            label: t('stats.occupancy'),
+            value: `${occupiedRoomsCount} / ${totalOperationalRooms} (${occupancyPercent}%)`,
+          },
+        ]}
+      />
 
       {/* Date Navigator Bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-line shadow-sm no-print">
@@ -521,7 +607,7 @@ export const TodayPage: React.FC = () => {
       </div>
 
       {/* KPI Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print-grid-4 print-avoid-break">
         <StatCard
           title={t('stats.occupancy')}
           value={`${occupiedRoomsCount} / ${totalOperationalRooms}`}
@@ -548,7 +634,7 @@ export const TodayPage: React.FC = () => {
 
       {/* Manager Specific Cards */}
       {isManager && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print-grid-2 print-avoid-break">
           <StatCard
             title={t('stats.receivedToday')}
             value={formatIDR(totalReceived)}
@@ -640,7 +726,7 @@ export const TodayPage: React.FC = () => {
                         <Th>{t('booking.checkIn')}</Th>
                         <Th>{t('booking.checkOut')}</Th>
                         <Th>{t('common.status')}</Th>
-                        <Th>{t('common.actions')}</Th>
+                        <Th className="no-print">{t('common.actions')}</Th>
                       </Tr>
                     </Thead>
                     <Tbody>
@@ -668,7 +754,7 @@ export const TodayPage: React.FC = () => {
                                   : t('today.overdueCheckIn')}
                               </Badge>
                             </Td>
-                            <Td>
+                            <Td className="no-print">
                               {b.status === 'confirmed' ? (
                                 <Button
                                   variant="primary"
@@ -750,7 +836,7 @@ export const TodayPage: React.FC = () => {
                         <Th>{t('booking.nights')}</Th>
                         <Th>{t('common.status')}</Th>
                         <Th>{t('booking.balanceAmount')}</Th>
-                        <Th>{t('common.actions')}</Th>
+                        <Th className="no-print">{t('common.actions')}</Th>
                       </Tr>
                     </Thead>
                     <Tbody>
@@ -806,7 +892,7 @@ export const TodayPage: React.FC = () => {
                               </span>
                             )}
                           </Td>
-                          <Td className="whitespace-nowrap">
+                          <Td className="whitespace-nowrap no-print">
                             <div className="flex items-center gap-2">
                               {b.status === 'confirmed' ? (
                                 <Button
@@ -905,7 +991,7 @@ export const TodayPage: React.FC = () => {
                         <Th>{t('booking.nights')}</Th>
                         <Th>{t('common.status')}</Th>
                         <Th>{t('booking.balanceAmount')}</Th>
-                        <Th>{t('common.actions')}</Th>
+                        <Th className="no-print">{t('common.actions')}</Th>
                       </Tr>
                     </Thead>
                     <Tbody>
@@ -961,7 +1047,7 @@ export const TodayPage: React.FC = () => {
                               </span>
                             )}
                           </Td>
-                          <Td className="whitespace-nowrap">
+                          <Td className="whitespace-nowrap no-print">
                             <div className="flex items-center gap-2">
                               {b.status === 'checked_in' || b.status === 'confirmed' ? (
                                 <Button
@@ -1029,7 +1115,7 @@ export const TodayPage: React.FC = () => {
               </div>
 
               {/* Sub-Filters, Search, and Toggle Arrow */}
-              <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto no-print" onClick={(e) => e.stopPropagation()}>
                 {isOccupiedOpen && (
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex items-center gap-1 bg-stone/40 p-1 rounded-lg border border-line text-xs font-semibold">
@@ -1096,7 +1182,7 @@ export const TodayPage: React.FC = () => {
                 {occupiedUnits.length === 0 ? (
                   <EmptyState title={t('today.noOccupiedUnits')} className="py-8" />
                 ) : (
-                  <Table>
+                  <Table className="print-table-dense">
                     <Thead>
                       <Tr>
                         <Th>{t('booking.unit')}</Th>
@@ -1107,7 +1193,7 @@ export const TodayPage: React.FC = () => {
                         <Th>{t('booking.totalAmount')}</Th>
                         <Th>{t('booking.balanceAmount')}</Th>
                         <Th>{t('common.status')}</Th>
-                        <Th>{t('common.actions')}</Th>
+                        <Th className="no-print">{t('common.actions')}</Th>
                       </Tr>
                     </Thead>
                     <Tbody>
@@ -1145,7 +1231,7 @@ export const TodayPage: React.FC = () => {
                               )}
                             </Td>
                             <Td
-                              className="font-mono text-xs font-bold text-navy cursor-pointer hover:underline"
+                              className="font-mono text-xs font-bold text-navy cursor-pointer hover:underline print-nowrap"
                               onClick={() => navigate(`/bookings/${b.id}`)}
                             >
                               {b.code}
@@ -1168,7 +1254,7 @@ export const TodayPage: React.FC = () => {
                                 ({t('booking.nightsCount', { count: b.nights ?? 1 })})
                               </span>
                             </Td>
-                            <Td className="text-xs font-mono font-bold text-navy whitespace-nowrap">
+                            <Td className="text-xs font-mono font-bold text-navy whitespace-nowrap print-nowrap">
                               {formatIDR(Number(b.total_amount || 0))}
                             </Td>
                             <Td className="whitespace-nowrap">
@@ -1370,7 +1456,7 @@ export const TodayPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap no-print">
                   {/* Quick Day Selector for collections date */}
                   <div className="flex items-center gap-1 bg-stone/40 border border-line/60 rounded-lg p-1">
                     <button
@@ -1412,7 +1498,7 @@ export const TodayPage: React.FC = () => {
               {isTodayPaymentsOpen && (
                 <div className="animate-fadeIn space-y-4">
                   {/* Payment Method Filter Pills */}
-                  <div className="flex items-center gap-2 flex-wrap pb-2 border-b border-line/50">
+                  <div className="flex items-center gap-2 flex-wrap pb-2 border-b border-line/50 no-print">
                     <button
                       type="button"
                       onClick={() => setPaymentMethodFilter('all')}
@@ -1514,7 +1600,7 @@ export const TodayPage: React.FC = () => {
                       className="py-8"
                     />
                   ) : (
-                    <Table>
+                    <Table className="print-table-dense">
                       <Thead>
                         <Tr>
                           <Th>{t('booking.code')}</Th>
@@ -1524,7 +1610,7 @@ export const TodayPage: React.FC = () => {
                           <Th>{t('booking.reference')}</Th>
                           <Th>{t('payment.paidOn')}</Th>
                           <Th>{t('payment.amount')}</Th>
-                          <Th>{t('common.actions')}</Th>
+                          <Th className="no-print">{t('common.actions')}</Th>
                         </Tr>
                       </Thead>
                       <Tbody>

@@ -26,6 +26,7 @@ import {
   type UnitPerformanceItem,
   type UnitPerformanceTotals,
 } from '../components/report/UnitPerformanceReport';
+import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { todayISO, addDaysISO, formatDateHuman } from '../lib/dates';
 import type { BookingOverview } from '../api/bookings';
 
@@ -405,8 +406,28 @@ export const UnitRevenuePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Official Print Header */}
+      <PrintReportHeader
+        title={isAr ? 'تقرير دخل وأداء الوحدات' : 'Laporan Kinerja & Pendapatan Unit'}
+        subtitle={periodLabel}
+        meta={[
+          {
+            label: isAr ? 'الفترة' : 'Periode',
+            value: `${from} ➔ ${to}`,
+          },
+          ...(reportData
+            ? [
+                {
+                  label: isAr ? 'إجمالي المقبوض' : 'Total Kas',
+                  value: formatIDR(reportData.grandTotal.paid),
+                },
+              ]
+            : []),
+        ]}
+      />
+
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="p-2 rounded-xl bg-gold/15 text-gold border border-gold/30">
@@ -436,6 +457,15 @@ export const UnitRevenuePage: React.FC = () => {
             <span>{isAr ? 'تصدير إلى Excel' : 'Ekspor Excel'}</span>
           </Button>
           <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => window.print()}
+            disabled={!reportData || isLoading}
+            className="text-xs font-bold"
+          >
+            🖨️ {isAr ? 'طباعة / PDF' : 'Cetak / PDF'}
+          </Button>
+          <Button
             variant="ghost"
             size="sm"
             onClick={() => refetch()}
@@ -448,7 +478,7 @@ export const UnitRevenuePage: React.FC = () => {
       </div>
 
       {/* Navigation Tabs between General Reports & Unit Revenue */}
-      <div className="flex items-center gap-2 border-b border-line pb-3">
+      <div className="flex items-center gap-2 border-b border-line pb-3 no-print">
         <Link
           to="/reports"
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white text-muted hover:text-ink hover:bg-stone/40 border border-line transition-colors"
@@ -466,7 +496,7 @@ export const UnitRevenuePage: React.FC = () => {
       </div>
 
       {/* Period Selector Card */}
-      <Card className="border-gold/30">
+      <Card className="border-gold/30 no-print">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Calendar className="w-4 h-4 text-gold" />
@@ -572,7 +602,7 @@ export const UnitRevenuePage: React.FC = () => {
       ) : (
         <>
           {/* Top KPI StatCards for Unit Revenue */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print-grid-4 print-avoid-break">
             <StatCard
               title={isAr ? 'إجمالي المقبوض الفعلي' : 'Total Penerimaan Kas'}
               value={formatIDR(reportData.grandTotal.paid)}
