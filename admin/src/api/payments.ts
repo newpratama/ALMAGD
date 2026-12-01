@@ -74,6 +74,10 @@ export function useCreatePayment() {
       queryClient.invalidateQueries({ queryKey: ['booking', variables.booking_id] });
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('payments');
     },
   });
@@ -89,6 +93,10 @@ export function useUpdatePayment(bookingId: string) {
       queryClient.invalidateQueries({ queryKey: ['booking', bookingId] });
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('payments');
     },
   });
@@ -103,6 +111,10 @@ export function useDeletePayment(bookingId: string) {
       queryClient.invalidateQueries({ queryKey: ['booking', bookingId] });
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('payments');
     },
   });

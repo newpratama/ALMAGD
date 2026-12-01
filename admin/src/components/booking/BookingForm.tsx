@@ -10,7 +10,6 @@ import {
   getInitialBookingPricingState,
   isOtaCommissionableSource,
   isOtaSource,
-  type OtaEntryMode,
 } from '../../lib/bookingHelpers';
 import {
   calcOtaNetPayout,
@@ -81,7 +80,6 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const [pricePerNight, setPricePerNight] = useState<number>(initialPricing.pricePerNight);
   const [sourceCode, setSourceCode] = useState<string>(initialBooking?.source_code || 'walk_in');
   const isOtaCommissionable = isOtaCommissionableSource(sourceCode);
-  const [otaEntryMode, setOtaEntryMode] = useState<OtaEntryMode>(initialPricing.otaEntryMode);
   const [commissionableInput, setCommissionableInput] = useState<number>(
     initialPricing.commissionableInput
   );
@@ -96,8 +94,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const [paymentAmount, setPaymentAmount] = useState<number>(
     initialBooking ? Number(initialBooking.total_amount) : 1000000
   );
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'app' | 'other'>('cash');
-  const [paymentRef, setPaymentRef] = useState<string>('');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'app' | 'other'>(
+    isOtaSource(initialBooking?.source_code) ? 'app' : 'cash'
+  );
+  const [paymentRef, setPaymentRef] = useState<string>(initialBooking?.ota_reference || '');
 
   const formRef = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -107,10 +107,6 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const { data: sources = [] } = useBookingSources();
   const isOta = isOtaSource(sourceCode);
   const sourceObj = sources.find((s) => s.code === sourceCode);
-  const otaCalc =
-    isOtaCommissionable && otaEntryMode === 'commissionable'
-      ? calcOtaNetPayout(commissionableInput)
-      : null;
 
   // Mutations
   const createBookingMutation = useCreateBooking();
@@ -126,7 +122,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   useEffect(() => {
     if (priceMode !== 'per_night') return;
     const calculated = pricePerNight * Math.max(1, nights);
-    if (isOtaCommissionable && otaEntryMode === 'commissionable') {
+    if (isOtaCommissionable) {
       setCommissionableInput(calculated);
       const calc = calcOtaNetPayout(calculated);
       setTotalAmount(calc.netPayout);
@@ -135,9 +131,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       }
     } else {
       setTotalAmount(calculated);
-      setCommissionableInput(
-        isOtaCommissionable ? invertOtaNetPayout(calculated) : calculated
-      );
+      setCommissionableInput(calculated);
       if (!isEdit && hasFirstPayment) {
         setPaymentAmount(calculated);
       }
@@ -149,7 +143,6 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     isEdit,
     hasFirstPayment,
     isOtaCommissionable,
-    otaEntryMode,
   ]);
 
   // When check-in changes and check-out <= check-in, set check-out to check-in + 1
@@ -173,7 +166,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       setPricePerNight(rate);
       const calculated = rate * Math.max(1, nights);
       setCommissionableInput(calculated);
-      if (isOtaCommissionable && otaEntryMode === 'commissionable') {
+      if (isOtaCommissionable) {
         const calc = calcOtaNetPayout(calculated);
         setTotalAmount(calc.netPayout);
         setPaymentAmount(calc.netPayout);
@@ -190,8 +183,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     setSourceCode(val);
 
     if (isEdit) {
-      // Keep saved/edited net total intact in edit mode — never auto-deduct on channel change.
-      setOtaEntryMode('net');
+      // Preserve saved bank net total when switching channel on edit — never double-deduct.
       if (nextOtaCommissionable) {
         const matchedVoucher =
           extractOtaVoucherFromNotes(initialBooking?.notes, totalAmount) ??
@@ -202,7 +194,6 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       }
     } else if (nextOtaCommissionable) {
       if (!wasOtaCommissionable) {
-        setOtaEntryMode('commissionable');
         const baseVoucher =
           priceMode === 'per_night'
             ? pricePerNight * Math.max(1, nights)
@@ -213,11 +204,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         if (hasFirstPayment) setPaymentAmount(calc.netPayout);
       }
     } else {
-      setOtaEntryMode('net');
       const restoredAmount =
         priceMode === 'per_night'
           ? pricePerNight * Math.max(1, nights)
-          : otaEntryMode === 'commissionable'
+          : wasOtaCommissionable
           ? commissionableInput
           : totalAmount;
       setCommissionableInput(restoredAmount);
@@ -237,52 +227,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     }
   };
 
-  const handleSelectOtaMode = (nextMode: OtaEntryMode) => {
-    if (nextMode === otaEntryMode) return;
-    setOtaEntryMode(nextMode);
-
-    if (nextMode === 'commissionable') {
-      if (isEdit) {
-        const matchedVoucher =
-          extractOtaVoucherFromNotes(initialBooking?.notes, totalAmount) ??
-          invertOtaNetPayout(totalAmount);
-        setCommissionableInput(matchedVoucher);
-        if (priceMode === 'per_night') {
-          setPricePerNight(Math.round(matchedVoucher / Math.max(1, nights)));
-        }
-        const calc = calcOtaNetPayout(matchedVoucher);
-        setTotalAmount(calc.netPayout);
-      } else {
-        const baseVoucher =
-          priceMode === 'per_night'
-            ? pricePerNight * Math.max(1, nights)
-            : totalAmount;
-        setCommissionableInput(baseVoucher);
-        const calc = calcOtaNetPayout(baseVoucher);
-        setTotalAmount(calc.netPayout);
-        if (hasFirstPayment) setPaymentAmount(calc.netPayout);
-      }
-    } else if (isEdit) {
-      if (priceMode === 'per_night') {
-        setPricePerNight(Math.round(totalAmount / Math.max(1, nights)));
-      }
-    } else {
-      const nextNet =
-        priceMode === 'per_night'
-          ? pricePerNight * Math.max(1, nights)
-          : commissionableInput;
-      setTotalAmount(nextNet);
-      if (hasFirstPayment) setPaymentAmount(nextNet);
-    }
-  };
-
   const handlePriceModeChange = (nextPriceMode: 'total' | 'per_night') => {
     if (nextPriceMode === priceMode) return;
     if (nextPriceMode === 'per_night') {
-      const baseTotal =
-        isOtaCommissionable && otaEntryMode === 'commissionable'
-          ? commissionableInput
-          : totalAmount;
+      const baseTotal = isOtaCommissionable ? commissionableInput : totalAmount;
       setPricePerNight(Math.round(baseTotal / Math.max(1, nights)));
     }
     setPriceMode(nextPriceMode);
@@ -371,7 +319,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         isEdit,
         initialTotalAmount: initialBooking?.total_amount,
         sourceCode,
-        otaEntryMode,
+        otaEntryMode: isOtaCommissionable ? 'commissionable' : 'net',
         commissionableInput,
         totalAmount,
       });
@@ -415,10 +363,12 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         const firstPaymentPayload =
           hasFirstPayment && paymentAmount > 0
             ? {
-                amount: paymentAmount,
-                method: paymentMethod,
+                amount: isOtaCommissionable ? totalAmount : paymentAmount,
+                method: isOtaCommissionable ? 'app' : paymentMethod,
                 paid_on: checkIn,
-                reference: paymentRef.trim() || undefined,
+                reference:
+                  paymentRef.trim() ||
+                  (isOta && otaReference.trim() ? otaReference.trim() : undefined),
               }
             : undefined;
 
@@ -628,145 +578,35 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             )}
           </div>
 
-          {/* 2. OTA Commission Mode Toggle (Booking.com & Agoda) */}
+          {/* 2. Unified Booking.com & Agoda Banner (single foolproof input -> bank net only) */}
           {isOtaCommissionable && (
-            <div className="bg-white border border-line rounded-xl p-4 shadow-2xs space-y-3.5 text-start">
-              <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-line/60">
-                <div className="flex items-center gap-2">
-                  <span className="text-base">🏛️</span>
-                  <span className="text-xs sm:text-sm font-bold text-navy">
-                    {t('booking.otaNetCalcTitle', {
-                      source: sourceCode === 'booking' ? 'Booking.com' : 'Agoda',
-                    })}
-                  </span>
-                </div>
-                <span className="text-[11px] font-semibold bg-stone/50 text-muted border border-line px-2.5 py-0.5 rounded-full font-mono">
-                  {t('booking.otaDeductionRateBadge')}
+            <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 text-xs text-emerald-950 space-y-1 text-start">
+              <div className="flex items-center gap-2 font-bold text-navy">
+                <span className="text-base">🏛️</span>
+                <span>
+                  {t('booking.otaUnifiedTitle', {
+                    source: sourceCode === 'booking' ? 'Booking.com' : 'Agoda',
+                  })}
                 </span>
               </div>
-
-              {isEdit && (
-                <div
-                  className={`p-3 rounded-lg border text-xs flex items-start gap-2 ${
-                    otaEntryMode === 'net'
-                      ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
-                      : 'bg-amber-50/80 border-amber-200 text-amber-950'
-                  }`}
-                >
-                  <span className="text-sm shrink-0">
-                    {otaEntryMode === 'net' ? '🛡️' : 'ℹ️'}
-                  </span>
-                  <span className="leading-relaxed">
-                    {otaEntryMode === 'net'
-                      ? t('booking.otaEditNetProtectionBanner', {
-                          amount: formatIDRWithCommas(totalAmount),
-                        })
-                      : t('booking.otaEditRecalculateBanner')}
-                  </span>
-                </div>
-              )}
-
-              {/* Segmented Mode Selector */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => handleSelectOtaMode('commissionable')}
-                  className={`p-3 rounded-lg border text-start transition-all flex items-start gap-2.5 ${
-                    otaEntryMode === 'commissionable'
-                      ? 'border-navy bg-navy/5 text-navy font-bold ring-1 ring-navy/20 shadow-2xs'
-                      : 'border-line bg-white text-muted hover:text-ink hover:bg-stone/30'
-                  }`}
-                >
-                  <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                    otaEntryMode === 'commissionable' ? 'border-navy bg-navy text-white' : 'border-slate-300'
-                  }`}>
-                    {otaEntryMode === 'commissionable' && <span className="w-1.5 h-1.5 bg-white rounded-full" />}
-                  </span>
-                  <div>
-                    <span className="block font-bold text-xs sm:text-sm text-ink">
-                      {isEdit
-                        ? t('booking.otaEditCommissionableModeTitle')
-                        : t('booking.otaCommissionableModeTitle')}
-                    </span>
-                    <span className="block text-[11px] text-muted mt-0.5 font-normal">
-                      {isEdit
-                        ? t('booking.otaEditCommissionableModeDesc')
-                        : t('booking.otaCommissionableModeDesc')}
-                    </span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectOtaMode('net')}
-                  className={`p-3 rounded-lg border text-start transition-all flex items-start gap-2.5 ${
-                    otaEntryMode === 'net'
-                      ? 'border-navy bg-navy/5 text-navy font-bold ring-1 ring-navy/20 shadow-2xs'
-                      : 'border-line bg-white text-muted hover:text-ink hover:bg-stone/30'
-                  }`}
-                >
-                  <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                    otaEntryMode === 'net' ? 'border-navy bg-navy text-white' : 'border-slate-300'
-                  }`}>
-                    {otaEntryMode === 'net' && <span className="w-1.5 h-1.5 bg-white rounded-full" />}
-                  </span>
-                  <div>
-                    <span className="block font-bold text-xs sm:text-sm text-ink">
-                      {isEdit
-                        ? t('booking.otaEditNetModeTitle')
-                        : t('booking.otaNetModeTitle')}
-                    </span>
-                    <span className="block text-[11px] text-muted mt-0.5 font-normal">
-                      {isEdit
-                        ? t('booking.otaEditNetModeDesc')
-                        : t('booking.otaNetModeDesc')}
-                    </span>
-                  </div>
-                </button>
-              </div>
-
-              {/* Financial Calculation Details */}
-              {otaCalc && (
-                <div className="bg-stone/25 border border-line/70 rounded-xl p-3.5 text-xs space-y-2">
-                  <div className="flex items-center justify-between text-muted">
-                    <span>{t('booking.otaVoucherAmountLabel')}</span>
-                    <span className="font-mono font-bold text-ink">
-                      {formatIDRWithCommas(commissionableInput)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-muted">
-                    <span>{t('booking.otaGrossGuestPriceLabel')}</span>
-                    <span className="font-mono text-muted">
-                      {formatIDRWithCommas(otaCalc.gross)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-rose-600 font-medium">
-                    <span>{t('booking.otaTotalDeductionsLabel')}</span>
-                    <span className="font-mono font-bold">
-                      -{formatIDRWithCommas(otaCalc.totalDeductions)}
-                    </span>
-                  </div>
-
-                  <div className="pt-2 border-t border-line/70 flex items-center justify-between flex-wrap gap-2">
-                    <span className="font-bold text-navy flex items-center gap-1.5">
-                      <span>🟢</span>
-                      <span>{t('booking.otaNetBankReceivableLabel')}</span>
-                    </span>
-                    <span className="font-mono text-sm sm:text-base font-black text-emerald-800 bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-200 shadow-2xs">
-                      {formatIDRWithCommas(otaCalc.netPayout)}
-                    </span>
-                  </div>
-                </div>
-              )}
+              <p className="text-[11px] text-emerald-900/90 leading-relaxed">
+                {t('booking.otaUnifiedInputHint')}
+              </p>
             </div>
           )}
 
           {/* 3. Amount Inputs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {priceMode === 'per_night' ? (
-              <Field label={t('booking.pricePerNight')} required error={errors.totalAmount}>
+              <Field
+                label={
+                  isOtaCommissionable
+                    ? `${t('booking.pricePerNight')} (${t('booking.otaUnifiedInputLabel')})`
+                    : t('booking.pricePerNight')
+                }
+                required
+                error={errors.totalAmount}
+              >
                 <MoneyInput
                   value={pricePerNight}
                   error={Boolean(errors.totalAmount)}
@@ -780,33 +620,25 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               <Field
                 label={
                   isOtaCommissionable
-                    ? otaEntryMode === 'commissionable'
-                      ? t('booking.otaVoucherFieldLabel')
-                      : t('booking.otaNetFieldLabel')
+                    ? t('booking.otaUnifiedInputLabel')
                     : t('booking.totalPrice')
                 }
                 required
                 error={errors.totalAmount}
               >
                 <MoneyInput
-                  value={
-                    isOtaCommissionable && otaEntryMode === 'commissionable'
-                      ? commissionableInput
-                      : totalAmount
-                  }
+                  value={isOtaCommissionable ? commissionableInput : totalAmount}
                   error={Boolean(errors.totalAmount)}
                   onChange={(val) => {
                     setErrors((prev) => ({ ...prev, totalAmount: '' }));
-                    if (isOtaCommissionable && otaEntryMode === 'commissionable') {
+                    if (isOtaCommissionable) {
                       setCommissionableInput(val);
                       const calc = calcOtaNetPayout(val);
                       setTotalAmount(calc.netPayout);
                       if (!isEdit && hasFirstPayment) setPaymentAmount(calc.netPayout);
                     } else {
                       setTotalAmount(val);
-                      setCommissionableInput(
-                        isEdit && isOtaCommissionable ? invertOtaNetPayout(val) : val
-                      );
+                      setCommissionableInput(val);
                       if (!isEdit && hasFirstPayment) setPaymentAmount(val);
                     }
                   }}
@@ -815,26 +647,29 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             )}
           </div>
 
-          {/* 4. Price & Bank Payout Summary Bar */}
-          <div className="p-3.5 bg-stone/40 border border-line/60 rounded-xl flex flex-wrap items-center justify-between gap-3">
+          {/* 4. Final Bank Payout Summary Bar (shows ONLY the net amount reaching bank for Booking.com/Agoda) */}
+          <div
+            className={`p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 border ${
+              isOtaCommissionable
+                ? 'bg-emerald-50 border-emerald-300'
+                : 'bg-stone/40 border-line/60'
+            }`}
+          >
             <div className="space-y-0.5">
-              <span className="text-xs text-muted block">
+              <span
+                className={`text-xs font-bold block ${
+                  isOtaCommissionable ? 'text-emerald-950' : 'text-muted font-normal'
+                }`}
+              >
                 {isOtaCommissionable
-                  ? t('booking.otaNetSummaryLabel')
+                  ? `🟢 ${t('booking.otaUnifiedNetOnlyLabel')}`
                   : t('booking.totalPrice')}
               </span>
-              {otaCalc ? (
-                <span className="text-[11px] text-muted block">
-                  {t('booking.otaDeductionSummaryNote', {
-                    voucher: formatIDRWithCommas(commissionableInput),
-                    deduction: formatIDRWithCommas(otaCalc.totalDeductions),
-                  })}
-                </span>
-              ) : priceMode === 'per_night' && nights > 0 ? (
+              {!isOtaCommissionable && priceMode === 'per_night' && nights > 0 && (
                 <span className="text-[11px] text-muted">
                   {nights} {t('booking.nightsCount', { count: nights })} × {formatIDRWithCommas(pricePerNight)}
                 </span>
-              ) : null}
+              )}
             </div>
             <div className="text-end">
               <span className="font-mono font-black text-emerald-800 text-lg sm:text-xl tracking-tight block">
@@ -907,49 +742,38 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Field
                   label={
-                    isOtaCommissionable && otaEntryMode === 'commissionable'
-                      ? t('booking.otaFirstPayBankNetLabel')
+                    isOtaCommissionable
+                      ? t('booking.otaUnifiedNetOnlyLabel')
                       : isOta
                       ? t('booking.otaFirstPayApprovedLabel')
                       : t('booking.amount')
                   }
                   required
                 >
-                  <MoneyInput
-                    value={paymentAmount}
-                    onChange={(val) => setPaymentAmount(val)}
-                    fullAmountButton={
-                      totalAmount > 0
-                        ? {
-                            amount: totalAmount,
-                            label: t('booking.fullAmount'),
-                          }
-                        : undefined
-                    }
-                  />
-                  {isOtaCommissionable && otaEntryMode === 'commissionable' && (
-                    <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg text-xs text-emerald-950 space-y-1">
-                      <div className="flex items-center justify-between font-bold">
-                        <span className="flex items-center gap-1.5">
-                          <span>🟢</span>
-                          <span>{t('booking.otaNetBankTransferredLabel')}</span>
-                        </span>
-                        <span className="font-mono text-sm text-emerald-800">
-                          {formatIDRWithCommas(paymentAmount)}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-emerald-700 font-medium">
-                        {t('booking.otaDeductionGenericNote', {
-                          voucher: formatIDRWithCommas(commissionableInput),
-                        })}
-                      </div>
+                  {isOtaCommissionable ? (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg text-sm font-mono font-black text-emerald-800 flex items-center justify-between">
+                      <span>🟢 {formatIDRWithCommas(totalAmount)}</span>
                     </div>
+                  ) : (
+                    <MoneyInput
+                      value={paymentAmount}
+                      onChange={(val) => setPaymentAmount(val)}
+                      fullAmountButton={
+                        totalAmount > 0
+                          ? {
+                              amount: totalAmount,
+                              label: t('booking.fullAmount'),
+                            }
+                          : undefined
+                      }
+                    />
                   )}
                 </Field>
 
                 <Field label={t('booking.method')} required>
                   <Select
-                    value={paymentMethod}
+                    value={isOtaCommissionable ? 'app' : paymentMethod}
+                    disabled={isOtaCommissionable}
                     onChange={(e) => {
                       const newM = e.target.value as typeof paymentMethod;
                       setPaymentMethod(newM);
@@ -965,6 +789,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                     <option value="app">{t('paymentMethod.app')}</option>
                     <option value="other">{t('paymentMethod.other')}</option>
                   </Select>
+                  {isOtaCommissionable && (
+                    <p className="mt-1 text-[10px] text-blue-700">
+                      {t('booking.otaUnifiedMethodLockedNote')}
+                    </p>
+                  )}
                 </Field>
 
                 <Field

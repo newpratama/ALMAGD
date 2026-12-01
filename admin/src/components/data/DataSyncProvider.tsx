@@ -1,14 +1,67 @@
 import React, { useEffect, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
-import { subscribeToCrossTabSync, broadcastDataChange, SyncDomain } from '../../lib/broadcast';
+import {
+  subscribeToCrossTabSync,
+  isRecentLocalMutation,
+  type SyncDomain,
+} from '../../lib/broadcast';
 import { encryptedCache } from '../../lib/encryptedStorage';
 import { useAuth } from '../../auth/AuthProvider';
+
+function invalidateDomainQueries(queryClient: QueryClient, domain: SyncDomain) {
+  if (domain === 'all') {
+    void queryClient.invalidateQueries();
+    return;
+  }
+
+  if (domain === 'bookings') {
+    void queryClient.invalidateQueries({ queryKey: ['bookings'] });
+    void queryClient.invalidateQueries({ queryKey: ['booking'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    void queryClient.invalidateQueries({ queryKey: ['today'] });
+    void queryClient.invalidateQueries({ queryKey: ['available-units'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+    void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
+    return;
+  }
+
+  if (domain === 'payments') {
+    void queryClient.invalidateQueries({ queryKey: ['payments'] });
+    void queryClient.invalidateQueries({ queryKey: ['booking'] });
+    void queryClient.invalidateQueries({ queryKey: ['bookings'] });
+    void queryClient.invalidateQueries({ queryKey: ['today'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+    void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+    void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
+    return;
+  }
+
+  if (domain === 'guests') {
+    void queryClient.invalidateQueries({ queryKey: ['guests'] });
+    void queryClient.invalidateQueries({ queryKey: ['guest'] });
+    return;
+  }
+
+  if (domain === 'units' || domain === 'blocks') {
+    void queryClient.invalidateQueries({ queryKey: ['units'] });
+    void queryClient.invalidateQueries({ queryKey: ['available-units'] });
+    void queryClient.invalidateQueries({ queryKey: ['calendar'] });
+    void queryClient.invalidateQueries({ queryKey: ['today'] });
+    void queryClient.invalidateQueries({ queryKey: ['blocks'] });
+    return;
+  }
+
+  void queryClient.invalidateQueries({ queryKey: [domain] });
+}
 
 export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const queryClient = useQueryClient();
   const { staff } = useAuth();
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const domainTimersRef = useRef<Map<SyncDomain, ReturnType<typeof setTimeout>>>(new Map());
   const attendanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Initialize encrypted session cache when staff user is active
@@ -23,37 +76,7 @@ export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // 1. Cross-tab synchronization via BroadcastChannel (Same browser, multiple tabs)
   useEffect(() => {
     const unsubscribe = subscribeToCrossTabSync((domain: SyncDomain) => {
-      if (domain === 'all') {
-        void queryClient.invalidateQueries();
-      } else if (domain === 'bookings') {
-        void queryClient.invalidateQueries({ queryKey: ['bookings'] });
-        void queryClient.invalidateQueries({ queryKey: ['calendar'] });
-        void queryClient.invalidateQueries({ queryKey: ['today'] });
-        void queryClient.invalidateQueries({ queryKey: ['units'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-source'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
-        void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
-      } else if (domain === 'payments') {
-        void queryClient.invalidateQueries({ queryKey: ['payments'] });
-        void queryClient.invalidateQueries({ queryKey: ['bookings'] });
-        void queryClient.invalidateQueries({ queryKey: ['today'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-source'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
-        void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
-        void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
-      } else if (domain === 'guests') {
-        void queryClient.invalidateQueries({ queryKey: ['guests'] });
-      } else if (domain === 'units' || domain === 'blocks') {
-        void queryClient.invalidateQueries({ queryKey: ['units'] });
-        void queryClient.invalidateQueries({ queryKey: ['calendar'] });
-        void queryClient.invalidateQueries({ queryKey: ['today'] });
-        void queryClient.invalidateQueries({ queryKey: ['blocks'] });
-      } else {
-        void queryClient.invalidateQueries({ queryKey: [domain] });
-      }
+      invalidateDomainQueries(queryClient, domain);
     });
 
     return () => {
@@ -62,43 +85,24 @@ export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [queryClient]);
 
   // 2. Realtime Multi-Device synchronization via Supabase Realtime WebSocket
+  // Coalesces per-domain bursts and skips self-echo invalidation right after local mutations.
   useEffect(() => {
     if (!supabase) return;
 
     const triggerInvalidation = (domain: SyncDomain) => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
+      if (isRecentLocalMutation(domain, 1500)) {
+        return;
       }
 
-      debounceTimerRef.current = setTimeout(() => {
-        if (domain === 'bookings') {
-          void queryClient.invalidateQueries({ queryKey: ['bookings'] });
-          void queryClient.invalidateQueries({ queryKey: ['calendar'] });
-          void queryClient.invalidateQueries({ queryKey: ['today'] });
-          void queryClient.invalidateQueries({ queryKey: ['units'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-source'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
-          void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
-        } else if (domain === 'payments') {
-          void queryClient.invalidateQueries({ queryKey: ['payments'] });
-          void queryClient.invalidateQueries({ queryKey: ['bookings'] });
-          void queryClient.invalidateQueries({ queryKey: ['today'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-source'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
-          void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
-          void queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
-        } else if (domain === 'guests') {
-          void queryClient.invalidateQueries({ queryKey: ['guests'] });
-        } else if (domain === 'units') {
-          void queryClient.invalidateQueries({ queryKey: ['units'] });
-          void queryClient.invalidateQueries({ queryKey: ['calendar'] });
-        }
-        // Also notify other open tabs
-        broadcastDataChange(domain);
-      }, 150);
+      const prevTimer = domainTimersRef.current.get(domain);
+      if (prevTimer) clearTimeout(prevTimer);
+
+      const nextTimer = setTimeout(() => {
+        domainTimersRef.current.delete(domain);
+        invalidateDomainQueries(queryClient, domain);
+      }, 350);
+
+      domainTimersRef.current.set(domain, nextTimer);
     };
 
     const realtimeChannel = supabase
@@ -125,9 +129,10 @@ export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       .subscribe();
 
     return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
+      for (const timer of domainTimersRef.current.values()) {
+        clearTimeout(timer);
       }
+      domainTimersRef.current.clear();
       if (attendanceTimerRef.current) {
         clearTimeout(attendanceTimerRef.current);
       }

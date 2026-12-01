@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { supabase } from './lib/supabase';
@@ -13,17 +14,39 @@ import { LoginPage } from './pages/LoginPage';
 import { ConfigErrorPage } from './pages/ConfigErrorPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { TodayPage } from './pages/TodayPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { BookingsPage } from './pages/BookingsPage';
-import { NewBookingPage } from './pages/NewBookingPage';
-import { BookingDetailPage } from './pages/BookingDetailPage';
-import { GuestsPage } from './pages/GuestsPage';
-import { GuestDetailPage } from './pages/GuestDetailPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { UnitRevenuePage } from './pages/UnitRevenuePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AttendancePage } from './pages/AttendancePage';
 import { setupQueryPersistence } from './lib/queryPersister';
+
+// Route-level code splitting for heavy pages (Reports/Recharts/XLSX, Attendance, Calendar, Settings)
+const CalendarPage = lazy(() =>
+  import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage }))
+);
+const BookingsPage = lazy(() =>
+  import('./pages/BookingsPage').then((m) => ({ default: m.BookingsPage }))
+);
+const NewBookingPage = lazy(() =>
+  import('./pages/NewBookingPage').then((m) => ({ default: m.NewBookingPage }))
+);
+const BookingDetailPage = lazy(() =>
+  import('./pages/BookingDetailPage').then((m) => ({ default: m.BookingDetailPage }))
+);
+const GuestsPage = lazy(() =>
+  import('./pages/GuestsPage').then((m) => ({ default: m.GuestsPage }))
+);
+const GuestDetailPage = lazy(() =>
+  import('./pages/GuestDetailPage').then((m) => ({ default: m.GuestDetailPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
+const UnitRevenuePage = lazy(() =>
+  import('./pages/UnitRevenuePage').then((m) => ({ default: m.UnitRevenuePage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const AttendancePage = lazy(() =>
+  import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {

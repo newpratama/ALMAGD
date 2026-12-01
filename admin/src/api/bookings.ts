@@ -235,6 +235,7 @@ export function useBookingSources() {
   return useQuery({
     queryKey: ['booking-sources'],
     queryFn: fetchBookingSources,
+    staleTime: 1000 * 60 * 30, // 30 min — sources rarely change
   });
 }
 
@@ -280,7 +281,11 @@ export function useCreateBooking() {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['units'] });
+      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('bookings');
     },
   });
@@ -296,7 +301,11 @@ export function useUpdateBooking() {
       queryClient.invalidateQueries({ queryKey: ['booking', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['units'] });
+      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('bookings');
     },
   });
@@ -321,7 +330,11 @@ export function useDeleteBooking() {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['units'] });
+      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('bookings');
     },
   });

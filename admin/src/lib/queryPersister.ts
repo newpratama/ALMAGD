@@ -6,9 +6,14 @@ const DB_NAME = 'almagd_pms_cache_v2';
 const STORE_NAME = 'query_cache';
 const PERSIST_KEY = 'ALMAGD_PMS_REACT_QUERY_CACHE';
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+      dbPromise = null;
       return reject(new Error('IndexedDB unavailable'));
     }
 
@@ -21,9 +26,20 @@ function openDB(): Promise<IDBDatabase> {
       }
     };
 
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error || new Error('Failed to open IndexedDB'));
+    };
   });
+
+  return dbPromise;
 }
 
 export const idbStorage = {
@@ -108,7 +124,7 @@ export function setupQueryPersistence(queryClient: QueryClient) {
     queryClient: queryClient as any,
     persister: asyncPersister,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days retention
-    buster: 'almagd-reports-v2',
+    buster: 'almagd-reports-v3',
     dehydrateOptions: {
       shouldDehydrateQuery: (query: any) => {
         // Only persist successful queries, skip error states

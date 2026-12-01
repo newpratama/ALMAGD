@@ -14,6 +14,13 @@ interface SyncMessage {
 
 const CHANNEL_NAME = 'almagd-sync-v1';
 let channel: BroadcastChannel | null = null;
+const lastLocalMutationByDomain = new Map<SyncDomain, number>();
+
+export function isRecentLocalMutation(domain: SyncDomain, windowMs = 1500): boolean {
+  const ts = lastLocalMutationByDomain.get(domain);
+  if (!ts) return false;
+  return Date.now() - ts < windowMs;
+}
 
 function getChannel(): BroadcastChannel | null {
   if (typeof window === 'undefined') return null;
@@ -28,12 +35,18 @@ function getChannel(): BroadcastChannel | null {
 }
 
 export function broadcastDataChange(domain: SyncDomain = 'all'): void {
+  const now = Date.now();
+  lastLocalMutationByDomain.set(domain, now);
+  if (domain === 'bookings') {
+    // Creating a booking often inserts a first payment right after
+    lastLocalMutationByDomain.set('payments', now);
+  }
   const ch = getChannel();
   if (ch) {
     const msg: SyncMessage = {
       type: 'ALMAGD_DATA_CHANGED',
       domain,
-      timestamp: Date.now(),
+      timestamp: now,
     };
     try {
       ch.postMessage(msg);
