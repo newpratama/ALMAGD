@@ -24,6 +24,7 @@ import { formatDateHuman, formatDateTimeNumeric } from '../lib/dates';
 import { formatIDR, formatIDRWithCommas } from '../lib/money';
 import { friendlyError } from '../lib/errors';
 import { isOtaSource } from '../lib/bookingHelpers';
+import { buildBookingWhatsappMessage, buildWhatsappUrl } from '../lib/whatsapp';
 import { broadcastDataChange } from '../lib/broadcast';
 import { setUnitHousekeepingStatus } from '../lib/housekeeping';
 import { CancelBookingModal } from '../components/booking/CancelBookingModal';
@@ -249,6 +250,32 @@ export const BookingDetailPage: React.FC = () => {
     booking.source_code;
   const sourceColor = matchedSource?.color || '#536275';
 
+  const handleSendWhatsapp = () => {
+    const message = buildBookingWhatsappMessage({
+      lang,
+      code: booking.code || '',
+      guestName: guest?.full_name || booking.guest_name,
+      unitName: booking.unit_name,
+      checkIn: booking.check_in,
+      checkOut: booking.check_out,
+      nights: booking.nights,
+      sourceCode: booking.source_code,
+      sourceLabel,
+      otaReference: booking.ota_reference,
+      totalAmount: Number(booking.total_amount || 0),
+      paidAmount: Number(booking.paid || 0),
+      balance: Number(booking.balance || 0),
+    });
+    const { url, hasPhone } = buildWhatsappUrl(
+      guest?.phone || booking.guest_phone,
+      message
+    );
+    if (!hasPhone) {
+      showToast('info', t('booking.whatsappNoPhoneHint'));
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <div className="text-start">
       {/* 1. Dedicated Professional Print Voucher (rendered only when printing) */}
@@ -295,6 +322,14 @@ export const BookingDetailPage: React.FC = () => {
                 + {t('booking.addUnitForSameGuestBtn')}
               </Button>
             )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleSendWhatsapp}
+              className="!bg-emerald-600 !text-white !border-emerald-700 hover:!bg-emerald-700"
+            >
+              💬 {t('booking.sendWhatsappBtn')}
+            </Button>
             <Button
               variant="secondary"
               size="sm"

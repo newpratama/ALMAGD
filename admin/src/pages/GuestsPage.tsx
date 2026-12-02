@@ -41,6 +41,7 @@ export const GuestsPage: React.FC = () => {
   const [isScanningDuplicates, setIsScanningDuplicates] = useState(false);
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGuestGroup<GuestListItem>[]>([]);
   const [selectedPrimaryByGroup, setSelectedPrimaryByGroup] = useState<Record<string, string>>({});
+  const [viewMode, setViewMode] = useState<'auto' | 'cards' | 'table'>('auto');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -158,14 +159,42 @@ export const GuestsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="max-w-md no-print">
-        <Input
-          type="search"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder={t('guest.searchPlaceholder')}
-        />
+      {/* Search Bar & View Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="w-full max-w-md">
+          <Input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t('guest.searchPlaceholder')}
+          />
+        </div>
+        <div className="inline-flex items-center bg-stone/50 p-1 rounded-xl border border-line text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setViewMode('cards')}
+            className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+              viewMode === 'cards'
+                ? 'bg-navy text-white shadow-xs'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            <span>⊞</span>
+            <span>{t('today.viewCards')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('table')}
+            className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+              viewMode === 'table' || viewMode === 'auto'
+                ? 'bg-navy text-white shadow-xs'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            <span>☰</span>
+            <span>{t('today.viewTable')}</span>
+          </button>
+        </div>
       </div>
 
       {/* Guests Table */}
@@ -188,6 +217,82 @@ export const GuestsPage: React.FC = () => {
           }
         />
       ) : (
+        <div className="space-y-4">
+          {/* Mobile-First Cards View (default on mobile < md, optional on desktop; never printed) */}
+          <div
+            className={
+              viewMode === 'cards'
+                ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print'
+                : viewMode === 'table'
+                ? 'hidden'
+                : 'grid grid-cols-1 gap-3 md:hidden no-print'
+            }
+          >
+            {guests.map((guest) => {
+              const { count, lastStay } = getGuestStats(guest);
+              const isVip = guest.tags?.includes('vip');
+              const isBlacklist = guest.tags?.includes('blacklist');
+
+              return (
+                <div
+                  key={`card-${guest.id}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(`/guests/${guest.id}`)}
+                  onKeyDown={(e) => e.key === 'Enter' && navigate(`/guests/${guest.id}`)}
+                  className="rounded-2xl border border-line bg-white p-4 shadow-2xs hover:shadow-md transition-all space-y-2.5 text-start cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-base text-navy truncate">
+                        {guest.full_name}
+                      </div>
+                      <div className="text-xs text-muted mt-0.5 flex items-center gap-3 flex-wrap">
+                        {guest.phone && (
+                          <a
+                            href={`tel:${guest.phone}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-mono hover:text-navy"
+                          >
+                            📞 {guest.phone}
+                          </a>
+                        )}
+                        {guest.nationality && (
+                          <span>{formatNationalityDisplay(guest.nationality, lang)}</span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-stone/70 text-navy font-bold text-xs shrink-0">
+                      {count} {t('guest.staysCount')}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-line/60 text-xs">
+                    <span className="text-muted">
+                      {t('guest.lastStay')}:{' '}
+                      <strong className="text-ink">
+                        {lastStay ? formatDateHuman(lastStay, lang) : '—'}
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {isVip && <Badge variant="gold">{t('guest.vip')}</Badge>}
+                      {isBlacklist && <Badge variant="danger">{t('guest.blacklist')}</Badge>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div
+            className={
+              viewMode === 'cards'
+                ? 'hidden print:block'
+                : viewMode === 'table'
+                ? ''
+                : 'hidden md:block print:block'
+            }
+          >
         <Table>
           <Thead>
             <Tr>
@@ -250,6 +355,8 @@ export const GuestsPage: React.FC = () => {
             })}
           </Tbody>
         </Table>
+          </div>
+        </div>
       )}
 
       {/* Create Guest Modal */}

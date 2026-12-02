@@ -814,17 +814,52 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               );
             })}
 
-          {!isEdit && extraUnits.length > 0 && (
-            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950 space-y-1">
-              <div className="font-bold text-navy flex items-center gap-1.5">
-                <span>🏘️</span>
-                <span>{t('booking.multiUnitBannerTitle', { count: totalUnitSlots })}</span>
+          {!isEdit && extraUnits.length > 0 && (() => {
+            const selectedUnitObjs = [primaryUnit, ...extraUnits.map((s) => s.unit)];
+            const sumDefaultRates = selectedUnitObjs.reduce(
+              (sum, u) => sum + (u?.default_rate ? Number(u.default_rate) * Math.max(1, nights) : 0),
+              0
+            );
+            const allHaveDefaultRate = selectedUnitObjs.every((u) => Boolean(u?.default_rate));
+
+            return (
+              <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950 space-y-2">
+                <div className="font-bold text-navy flex items-center gap-1.5">
+                  <span>🏘️</span>
+                  <span>{t('booking.multiUnitBannerTitle', { count: totalUnitSlots })}</span>
+                </div>
+                <p className="text-[11px] text-blue-900/90 leading-relaxed">
+                  {t('booking.multiUnitBannerHint')}
+                </p>
+                {allHaveDefaultRate && sumDefaultRates > 0 && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="text-xs font-bold"
+                    onClick={() => {
+                      setPriceMode('total');
+                      if (isOtaCommissionable) {
+                        setCommissionableInput(sumDefaultRates);
+                        const calc = calcOtaNetPayout(sumDefaultRates);
+                        setTotalAmount(calc.netPayout);
+                        if (hasFirstPayment) setPaymentAmount(calc.netPayout);
+                      } else {
+                        setTotalAmount(sumDefaultRates);
+                        setCommissionableInput(sumDefaultRates);
+                        if (hasFirstPayment) setPaymentAmount(sumDefaultRates);
+                      }
+                    }}
+                  >
+                    🧮{' '}
+                    {t('booking.sumSelectedUnitsRateBtn', {
+                      amount: formatIDRWithCommas(sumDefaultRates),
+                    })}
+                  </Button>
+                )}
               </div>
-              <p className="text-[11px] text-blue-900/90 leading-relaxed">
-                {t('booking.multiUnitBannerHint')}
-              </p>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </Card>
 

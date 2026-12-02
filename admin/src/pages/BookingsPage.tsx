@@ -42,6 +42,7 @@ export const BookingsPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
   const [confirmCloseExpiredOpen, setConfirmCloseExpiredOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'auto' | 'cards' | 'table'>('auto');
 
   const todayDate = todayISO();
   const { data: expiredPaidBookings = [] } = useExpiredPaidBookings(todayDate);
@@ -296,7 +297,33 @@ export const BookingsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex items-center bg-stone/50 p-1 rounded-xl border border-line text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+                viewMode === 'cards'
+                  ? 'bg-navy text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              <span>⊞</span>
+              <span>{t('today.viewCards')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+                viewMode === 'table' || viewMode === 'auto'
+                  ? 'bg-navy text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              <span>☰</span>
+              <span>{t('today.viewTable')}</span>
+            </button>
+          </div>
           <Button variant="ghost" size="sm" onClick={handleResetFilters}>
             {t('common.reset')}
           </Button>
@@ -324,6 +351,116 @@ export const BookingsPage: React.FC = () => {
         />
       ) : (
         <div className="space-y-4">
+          {/* Mobile-First Cards View (default on mobile < md, optional on desktop; never printed) */}
+          <div
+            className={
+              viewMode === 'cards'
+                ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print'
+                : viewMode === 'table'
+                ? 'hidden'
+                : 'grid grid-cols-1 gap-3 md:hidden no-print'
+            }
+          >
+            {bookings.map((booking) => {
+              const srcCode = booking.source_code || '';
+              const localizedLabel =
+                (srcCode && t(`source.${srcCode}`)) || sourceMap.get(srcCode)?.label || srcCode;
+              const srcColor = sourceMap.get(srcCode)?.color || '#536275';
+              const balance = Number(booking.balance || 0);
+              const leadTime = booking.check_in
+                ? formatLeadTime(booking.check_in, todayDate, lang)
+                : null;
+
+              return (
+                <div
+                  key={`card-${booking.id}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(`/bookings/${booking.id}`)}
+                  onKeyDown={(e) => e.key === 'Enter' && navigate(`/bookings/${booking.id}`)}
+                  className="rounded-2xl border border-line bg-white p-4 shadow-2xs hover:shadow-md transition-all space-y-3 text-start cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="font-black text-sm text-navy truncate">
+                        {booking.unit_name || '—'}
+                      </div>
+                      <div className="font-bold text-sm text-ink truncate">
+                        {booking.guest_name || (
+                          <span className="text-danger italic text-xs">
+                            {t('booking.guestRequired')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-stone/60 text-navy border border-line/70 shrink-0">
+                      {booking.code}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-xs bg-stone/30 rounded-xl px-3 py-2 border border-line/50">
+                    <div className="font-mono text-muted flex items-center gap-1.5 flex-wrap">
+                      <span>📅</span>
+                      <span>{booking.check_in ? formatDateHuman(booking.check_in, lang) : '—'}</span>
+                      <span>➔</span>
+                      <span>{booking.check_out ? formatDateHuman(booking.check_out, lang) : '—'}</span>
+                      <span className="font-sans font-semibold text-ink">
+                        ({t('booking.nightsCount', { count: booking.nights ?? 1 })})
+                      </span>
+                    </div>
+                    {leadTime && (
+                      <span className="text-[11px] font-semibold text-blue-700">
+                        ⏳ {leadTime}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs text-muted">
+                      {t('booking.totalAmount')}:{' '}
+                      <span className="font-mono font-bold text-navy">
+                        {formatIDR(Number(booking.total_amount || 0))}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono font-bold">
+                      {booking.status === 'cancelled' ? (
+                        <span className="text-muted">—</span>
+                      ) : isOtaSource(booking.source_code) && balance > 0 ? (
+                        <span className="text-navy font-sans text-[11px] font-semibold">
+                          📱 {t('booking.otaPrepaidBadge')}
+                        </span>
+                      ) : balance > 0 ? (
+                        <span className="text-danger">⚠️ {formatIDR(balance)}</span>
+                      ) : (
+                        <span className="text-success">✓ 0</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-line/60">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <StatusBadge status={booking.status} />
+                      <PaymentStatusBadge
+                        status={booking.payment_status}
+                        sourceCode={booking.source_code}
+                      />
+                    </div>
+                    <SourceBadge label={localizedLabel} color={srcColor} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div
+            className={
+              viewMode === 'cards'
+                ? 'hidden print:block'
+                : viewMode === 'table'
+                ? ''
+                : 'hidden md:block print:block'
+            }
+          >
           <Table className="print-table-dense">
             <Thead>
               <Tr>
@@ -425,6 +562,7 @@ export const BookingsPage: React.FC = () => {
               })}
             </Tbody>
           </Table>
+          </div>
 
           {/* Pagination */}
           {totalPages > 1 && (
