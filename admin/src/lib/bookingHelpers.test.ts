@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildBookingFinalNotes,
+  calculateOverpaymentExcess,
+  doesGuestNameLookDuplicate,
   getInitialBookingPricingState,
+  isEligibleForAutoCheckout,
   isOtaCommissionableSource,
+  validateOtaReference,
 } from './bookingHelpers';
 import { calcOtaNetPayout, formatIDRWithCommas } from './money';
 
@@ -91,5 +95,149 @@ describe('bookingHelpers OTA edit protection', () => {
     });
     expect(updatedNotes).toContain(existingNote);
     expect(updatedNotes).toContain(`المبلغ الاسمي Rp 2,000,000 | الصافي للبنك ${formatIDRWithCommas(newNet)}`);
+  });
+});
+
+describe('bookingHelpers error-prevention utilities', () => {
+  it('validates OTA reference presence and detects Tiket.com Order ID vs Itinerary ID format', () => {
+    expect(validateOtaReference('walk_in', '')).toEqual({ valid: true });
+    expect(validateOtaReference('tiket', '')).toEqual({
+      valid: false,
+      errorKey: 'booking.otaReferenceRequired',
+    });
+    expect(validateOtaReference('tiket', '80588305')).toEqual({ valid: true });
+    expect(validateOtaReference('tiket', '1367546505')).toEqual({
+      valid: true,
+      warningKey: 'booking.tiketRefOrderIdWarning',
+    });
+    expect(validateOtaReference('tiket', '8084082')).toEqual({
+      valid: true,
+      warningKey: 'booking.tiketRefFormatWarning',
+    });
+    expect(validateOtaReference('booking', '5727100486')).toEqual({ valid: true });
+    expect(validateOtaReference('booking', '12345')).toEqual({
+      valid: true,
+      warningKey: 'booking.bookingRefFormatWarning',
+    });
+    // Legacy empty reference on edit emits warning instead of blocking unrelated edits
+    expect(
+      validateOtaReference('tiket', '', {
+        isEdit: true,
+        initialOtaReference: null,
+        initialSourceCode: 'tiket',
+      })
+    ).toEqual({
+      valid: true,
+      warningKey: 'booking.otaReferenceMissingLegacyWarning',
+    });
+    // Clearing an existing reference on edit is blocked
+    expect(
+      validateOtaReference('tiket', '', {
+        isEdit: true,
+        initialOtaReference: '80588305',
+        initialSourceCode: 'tiket',
+      })
+    ).toEqual({
+      valid: false,
+      errorKey: 'booking.otaReferenceRequired',
+    });
+  });
+
+  it('detects potential duplicate guest names like B00205/B00207 and B00206/B00208', () => {
+    expect(doesGuestNameLookDuplicate('yulianto', 'yulianto yulianto')).toBe(true);
+    expect(doesGuestNameLookDuplicate('andri prastyo', 'andri agusetyono')).toBe(true);
+    expect(doesGuestNameLookDuplicate('Mr. Budi Santoso', 'Budi Santoso')).toBe(true);
+    expect(doesGuestNameLookDuplicate('Wildan Rizky', 'yulianto')).toBe(false);
+    expect(doesGuestNameLookDuplicate('Ali Hasan', 'Aliya Putri')).toBe(false);
+    expect(doesGuestNameLookDuplicate(null, 'yulianto')).toBe(false);
+  });
+
+  it('calculates exact overpayment excess for room upgrades like B00339', () => {
+    // B00339: paid 280,000 via Tiket, adds 120,000 cash room upgrade
+    expect(
+      calculateOverpaymentExcess({
+        bookingTotalAmount: 280000,
+        currentPaidAmount: 280000,
+        paymentAmount: 120000,
+        isRefund: false,
+      })
+    ).toBe(120000);
+
+    // Partial payment + payment exceeding remaining balance
+    expect(
+      calculateOverpaymentExcess({
+        bookingTotalAmount: 300000,
+        currentPaidAmount: 200000,
+        paymentAmount: 150000,
+        isRefund: false,
+      })
+    ).toBe(50000);
+
+    // Exact remaining payment -> 0 excess
+    expect(
+      calculateOverpaymentExcess({
+        bookingTotalAmount: 300000,
+        currentPaidAmount: 200000,
+        paymentAmount: 100000,
+        isRefund: false,
+      })
+    ).toBe(0);
+
+    // Refund -> always 0 excess
+    expect(
+      calculateOverpaymentExcess({
+        bookingTotalAmount: 280000,
+        currentPaidAmount: 280000,
+        paymentAmount: 120000,
+        isRefund: true,
+      })
+    ).toBe(0);
+
+    // Editing an existing 100,000 payment to 150,000 on a 300,000 booking with 300,000 paid -> 50,000 excess
+    expect(
+      calculateOverpaymentExcess({
+        bookingTotalAmount: 300000,
+        currentPaidAmount: 300000,
+        paymentAmount: 150000,
+        editingPreviousAmount: 100000,
+        isRefund: false,
+      })
+    ).toBe(50000);
+  });
+
+  it('determines eligibility for bulk closing expired fully-paid bookings', () => {
+    expect(
+      isEligibleForAutoCheckout(
+        { status: 'checked_in', check_out: '2026-11-30', balance: 0 },
+        '2026-12-02'
+      )
+    ).toBe(true);
+    expect(
+      isEligibleForAutoCheckout(
+        { status: 'confirmed', check_out: '2026-11-29', balance: 0 },
+        '2026-12-02'
+      )
+    ).toBe(true);
+    // Unpaid balance > 0 -> NOT eligible
+    expect(
+      isEligibleForAutoCheckout(
+        { status: 'checked_in', check_out: '2026-11-30', balance: 50000 },
+        '2026-12-02'
+      )
+    ).toBe(false);
+    // Checkout today or future -> NOT eligible
+    expect(
+      isEligibleForAutoCheckout(
+        { status: 'checked_in', check_out: '2026-12-02', balance: 0 },
+        '2026-12-02'
+      )
+    ).toBe(false);
+    // Already checked_out or cancelled -> NOT eligible
+    expect(
+      isEligibleForAutoCheckout(
+        { status: 'checked_out', check_out: '2026-11-30', balance: 0 },
+        '2026-12-02'
+      )
+    ).toBe(false);
   });
 });

@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/I18nProvider';
-import { useBookings, useBookingSources, fetchAllBookingsForExport } from '../api/bookings';
+import {
+  useBookings,
+  useBookingSources,
+  useExpiredPaidBookings,
+  useCloseExpiredPaidBookings,
+  fetchAllBookingsForExport,
+} from '../api/bookings';
 import type { BookingFilters } from '../api/bookings';
 import { formatIDR } from '../lib/money';
 import { formatDateHuman, todayISO } from '../lib/dates';
 import { isOtaSource, formatLeadTime } from '../lib/bookingHelpers';
+import { friendlyError } from '../lib/errors';
 import { exportBookingsToXlsx } from '../lib/exportXlsx';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -13,6 +20,7 @@ import { Select } from '../components/ui/Select';
 import { Table, Thead, Tbody, Tr, Th, Td } from '../components/ui/Table';
 import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { StatusBadge } from '../components/booking/StatusBadge';
 import { PaymentStatusBadge } from '../components/booking/PaymentStatusBadge';
 import { SourceBadge } from '../components/booking/SourceBadge';
@@ -33,6 +41,28 @@ export const BookingsPage: React.FC = () => {
   const [paymentStatus, setPaymentStatus] = useState('all');
   const [page, setPage] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
+  const [confirmCloseExpiredOpen, setConfirmCloseExpiredOpen] = useState(false);
+
+  const todayDate = todayISO();
+  const { data: expiredPaidBookings = [] } = useExpiredPaidBookings(todayDate);
+  const closeExpiredMutation = useCloseExpiredPaidBookings();
+
+  const handleCloseExpiredConfirm = async () => {
+    const ids = expiredPaidBookings
+      .map((b) => b.id)
+      .filter((id): id is string => Boolean(id));
+    if (ids.length === 0) {
+      setConfirmCloseExpiredOpen(false);
+      return;
+    }
+    try {
+      const closedCount = await closeExpiredMutation.mutateAsync(ids);
+      setConfirmCloseExpiredOpen(false);
+      showToast('success', t('today.closeExpiredPaidSuccess', { count: closedCount }));
+    } catch (err) {
+      showToast('error', t(friendlyError(err)));
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -136,6 +166,26 @@ export const BookingsPage: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* Expired Fully-Paid Bookings Quick-Close Banner */}
+      {expiredPaidBookings.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 no-print text-start">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-950">
+            <span className="text-base shrink-0">⚠️</span>
+            <span>
+              {t('today.closeExpiredPaidBanner', { count: expiredPaidBookings.length })}
+            </span>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setConfirmCloseExpiredOpen(true)}
+            disabled={closeExpiredMutation.isPending}
+          >
+            ✅ {t('today.closeExpiredPaidBtn', { count: expiredPaidBookings.length })}
+          </Button>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3 no-print">
@@ -402,6 +452,17 @@ export const BookingsPage: React.FC = () => {
           )}
         </div>
       )}
+      {/* Confirm Close Expired Paid Bookings */}
+      <ConfirmDialog
+        isOpen={confirmCloseExpiredOpen}
+        title={t('today.closeExpiredPaidConfirmTitle')}
+        message={t('today.closeExpiredPaidConfirmMsg', { count: expiredPaidBookings.length })}
+        confirmLabel={t('today.closeExpiredPaidBtn', { count: expiredPaidBookings.length })}
+        variant="primary"
+        loading={closeExpiredMutation.isPending}
+        onConfirm={handleCloseExpiredConfirm}
+        onClose={() => setConfirmCloseExpiredOpen(false)}
+      />
     </div>
   );
 };

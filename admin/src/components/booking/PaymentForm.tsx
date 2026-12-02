@@ -2,6 +2,8 @@ import React, { useState, useRef } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { Payment, PaymentInsert, PaymentUpdate } from '../../api/payments';
 import { todayISO } from '../../lib/dates';
+import { calculateOverpaymentExcess } from '../../lib/bookingHelpers';
+import { formatIDRWithCommas } from '../../lib/money';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
@@ -11,15 +13,21 @@ import { Textarea } from '../ui/Textarea';
 import { Button } from '../ui/Button';
 import { useToast } from '../ui/Toast';
 
+export interface PaymentSubmitOptions {
+  increaseBookingTotalBy?: number;
+}
+
 export interface PaymentFormProps {
   bookingId: string;
   bookingCode?: string | null;
+  bookingTotalAmount?: number;
+  currentPaidAmount?: number;
   defaultOtaRef?: string | null;
   defaultMethod?: 'cash' | 'transfer' | 'app' | 'other';
   defaultPaidOn?: string | null;
   initialPayment?: Payment;
   defaultAmount?: number;
-  onSubmit: (data: PaymentInsert | PaymentUpdate) => Promise<void>;
+  onSubmit: (data: PaymentInsert | PaymentUpdate, options?: PaymentSubmitOptions) => Promise<void>;
   loading?: boolean;
   onCancel?: () => void;
 }
@@ -27,6 +35,8 @@ export interface PaymentFormProps {
 export const PaymentForm: React.FC<PaymentFormProps> = ({
   bookingId,
   bookingCode,
+  bookingTotalAmount,
+  currentPaidAmount,
   defaultOtaRef,
   defaultMethod,
   defaultPaidOn,
@@ -67,6 +77,15 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [notes, setNotes] = useState<string>(initialPayment?.notes || '');
   const [amountError, setAmountError] = useState<string | null>(null);
   const [paidOnError, setPaidOnError] = useState<string | null>(null);
+  const [addOverpaymentToTotal, setAddOverpaymentToTotal] = useState<boolean>(!isEdit);
+
+  const overpaymentExcess = calculateOverpaymentExcess({
+    bookingTotalAmount,
+    currentPaidAmount,
+    paymentAmount: amount,
+    isRefund,
+    editingPreviousAmount: initialPayment ? Number(initialPayment.amount) : 0,
+  });
 
   const handleMethodChange = (newMethod: MethodType) => {
     setMethod(newMethod);
@@ -108,6 +127,10 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
     }
 
     const finalAmount = isRefund ? -Math.abs(numAmount) : Math.abs(numAmount);
+    const submitOptions: PaymentSubmitOptions | undefined =
+      !isRefund && overpaymentExcess > 0 && addOverpaymentToTotal
+        ? { increaseBookingTotalBy: overpaymentExcess }
+        : undefined;
 
     if (isEdit) {
       const payload: PaymentUpdate = {
@@ -117,7 +140,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
-      await onSubmit(payload);
+      await onSubmit(payload, submitOptions);
     } else {
       const payload: PaymentInsert = {
         booking_id: bookingId,
@@ -127,7 +150,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
-      await onSubmit(payload);
+      await onSubmit(payload, submitOptions);
     }
   };
 
@@ -185,6 +208,42 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
           </Select>
         </Field>
       </div>
+
+      {/* Overpayment / Room Upgrade Auto-Adjust Option */}
+      {!isRefund && overpaymentExcess > 0 && bookingTotalAmount !== undefined && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-xs text-amber-950">
+          <div className="font-bold text-amber-900 flex items-center gap-1.5">
+            <span>⬆️</span>
+            <span>
+              {t('booking.overpaymentDetectedTitle', {
+                excess: formatIDRWithCommas(overpaymentExcess),
+              })}
+            </span>
+          </div>
+          <label className="flex items-start gap-2 cursor-pointer font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={addOverpaymentToTotal}
+              onChange={(e) => setAddOverpaymentToTotal(e.target.checked)}
+              className="w-4 h-4 mt-0.5 text-navy rounded border-line shrink-0"
+            />
+            <span>
+              {t('booking.overpaymentUpgradeCheckbox', {
+                excess: formatIDRWithCommas(overpaymentExcess),
+              })}
+            </span>
+          </label>
+          {addOverpaymentToTotal && (
+            <p className="text-[11px] text-emerald-800 font-semibold ps-6">
+              ✓{' '}
+              {t('booking.overpaymentNewTotalPreview', {
+                oldTotal: formatIDRWithCommas(bookingTotalAmount),
+                newTotal: formatIDRWithCommas(bookingTotalAmount + overpaymentExcess),
+              })}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label={t('booking.dueDate')} required error={paidOnError || undefined}>

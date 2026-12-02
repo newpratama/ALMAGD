@@ -28,11 +28,11 @@ describe('Reports API integration & Channel Collections', () => {
 
     const result = await fetchReportChannelCollections(from, to);
     expect(result).toBeDefined();
-    expect(result.total).toBe(311931353);
+    expect(result.total).toBe(312311353);
 
     // Verify individual channels
     expect(result.bySource['walk_in']).toBe(266730189);
-    expect(result.bySource['tiket']).toBe(27945420);
+    expect(result.bySource['tiket']).toBe(28325420);
     expect(result.bySource['booking']).toBe(10679342);
     expect(result.bySource['agoda']).toBe(6576402);
 

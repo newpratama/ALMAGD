@@ -1,8 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { z } from 'zod';
 import { useI18n } from '../../i18n/I18nProvider';
-import { useBookingSources, useCreateBooking, useUpdateBooking } from '../../api/bookings';
-import type { Booking, BookingInsert, BookingUpdate } from '../../api/bookings';
+import {
+  findPotentialDuplicateBookings,
+  useBookingSources,
+  useCreateBooking,
+  useUpdateBooking,
+} from '../../api/bookings';
+import type {
+  Booking,
+  BookingInsert,
+  BookingUpdate,
+  DuplicateBookingMatch,
+} from '../../api/bookings';
 import type { Unit } from '../../api/units';
 import { todayISO, addDaysISO, nightsBetween, formatDateHuman } from '../../lib/dates';
 import {
@@ -10,6 +20,7 @@ import {
   getInitialBookingPricingState,
   isOtaCommissionableSource,
   isOtaSource,
+  validateOtaReference,
 } from '../../lib/bookingHelpers';
 import {
   calcOtaNetPayout,
@@ -26,6 +37,7 @@ import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { GuestPicker } from './GuestPicker';
 import { UnitPicker } from './UnitPicker';
 import { useToast } from '../ui/Toast';
@@ -56,6 +68,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const [guestId, setGuestId] = useState<string | null>(
     initialBooking?.guest_id || preselectedGuestId || null
   );
+  const [guestName, setGuestName] = useState<string | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<DuplicateBookingMatch[]>([]);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
+  const [pendingDuplicateMatches, setPendingDuplicateMatches] = useState<DuplicateBookingMatch[]>([]);
 
   useEffect(() => {
     if (!initialBooking && preselectedGuestId && !guestId) {
@@ -107,6 +123,49 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const { data: sources = [] } = useBookingSources();
   const isOta = isOtaSource(sourceCode);
   const sourceObj = sources.find((s) => s.code === sourceCode);
+
+  const otaRefValidation = validateOtaReference(sourceCode, otaReference, {
+    isEdit,
+    initialOtaReference: initialBooking?.ota_reference,
+    initialSourceCode: initialBooking?.source_code,
+  });
+
+  // Live debounced duplicate check (checks same OTA ref or same guest/name + check-in + source)
+  useEffect(() => {
+    const trimmedRef = otaReference.trim();
+    const shouldCheck =
+      (isOta && trimmedRef.length >= 4) ||
+      (Boolean(guestId || (guestName && guestName.trim())) && checkIn.length >= 10);
+
+    if (!shouldCheck) {
+      setDuplicateMatches([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await findPotentialDuplicateBookings({
+          guestId,
+          guestName,
+          checkIn,
+          sourceCode,
+          otaReference: trimmedRef,
+          excludeBookingId: initialBooking?.id,
+        });
+        if (!cancelled) {
+          setDuplicateMatches(matches);
+        }
+      } catch {
+        // Non-blocking background hint; submit will re-check cleanly.
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [guestId, guestName, checkIn, sourceCode, otaReference, isOta, initialBooking?.id]);
 
   // Mutations
   const createBookingMutation = useCreateBooking();
@@ -236,82 +295,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     setPriceMode(nextPriceMode);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrors({});
-
-    // Zod validation
-    const allowEmptyGuest = isEdit && !initialBooking?.guest_id;
-    const schema = z
-      .object({
-        guestId: allowEmptyGuest
-          ? z.string().optional()
-          : z.string().min(1, t('booking.guestRequired')),
-        unitId: z.number().int().positive(t('booking.unitRequired')),
-        checkIn: z
-          .string()
-          .min(10, t('validation.fieldRequired', { field: t('booking.checkIn') })),
-        checkOut: z
-          .string()
-          .min(10, t('validation.fieldRequired', { field: t('booking.checkOut') })),
-        adults: z
-          .number()
-          .int()
-          .min(1, t('validation.invalidValue', { field: t('booking.adults') })),
-        children: z.number().int().min(0),
-        totalAmount: z
-          .number()
-          .int()
-          .min(0, t('validation.invalidValue', { field: t('booking.totalPrice') })),
-      })
-      .refine((d) => !d.checkIn || !d.checkOut || d.checkOut > d.checkIn, {
-        message: t('booking.invalidDates'),
-        path: ['checkOut'],
-      });
-
-    const parsed = schema.safeParse({
-      guestId: guestId || '',
-      unitId: unitId || 0,
-      checkIn,
-      checkOut,
-      adults,
-      children,
-      totalAmount,
-    });
-
-    if (!parsed.success) {
-      const fieldErrors: Record<string, string> = {};
-      const missingFields: string[] = [];
-      const extraDetails: string[] = [];
-      const fieldLabelMap: Record<string, string> = {
-        guestId: t('booking.guest'),
-        unitId: t('booking.unit'),
-        checkIn: t('booking.checkIn'),
-        checkOut: t('booking.checkOut'),
-        adults: t('booking.adults'),
-        totalAmount: t('booking.totalPrice'),
-      };
-
-      for (const issue of parsed.error.issues) {
-        const key = String(issue.path[0] || '');
-        if (!fieldErrors[key]) {
-          fieldErrors[key] = issue.message;
-        }
-        if (key === 'checkOut' && issue.message === t('booking.invalidDates')) {
-          extraDetails.push(t('booking.invalidDates'));
-        } else if (fieldLabelMap[key]) {
-          missingFields.push(fieldLabelMap[key]);
-        } else if (issue.message) {
-          extraDetails.push(issue.message);
-        }
-      }
-
-      setErrors(fieldErrors);
-      showToast('error', formatMissingFieldsMessage(missingFields, t, extraDetails));
-      requestAnimationFrame(() => focusFirstInvalidField(formRef.current));
-      return;
-    }
-
+  const persistBooking = async () => {
     setIsSubmitting(true);
     try {
       const finalNotes = buildBookingFinalNotes({
@@ -396,6 +380,116 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrors({});
+
+    // Zod validation
+    const allowEmptyGuest = isEdit && !initialBooking?.guest_id;
+    const schema = z
+      .object({
+        guestId: allowEmptyGuest
+          ? z.string().optional()
+          : z.string().min(1, t('booking.guestRequired')),
+        unitId: z.number().int().positive(t('booking.unitRequired')),
+        checkIn: z
+          .string()
+          .min(10, t('validation.fieldRequired', { field: t('booking.checkIn') })),
+        checkOut: z
+          .string()
+          .min(10, t('validation.fieldRequired', { field: t('booking.checkOut') })),
+        adults: z
+          .number()
+          .int()
+          .min(1, t('validation.invalidValue', { field: t('booking.adults') })),
+        children: z.number().int().min(0),
+        totalAmount: z
+          .number()
+          .int()
+          .min(0, t('validation.invalidValue', { field: t('booking.totalPrice') })),
+      })
+      .refine((d) => !d.checkIn || !d.checkOut || d.checkOut > d.checkIn, {
+        message: t('booking.invalidDates'),
+        path: ['checkOut'],
+      });
+
+    const parsed = schema.safeParse({
+      guestId: guestId || '',
+      unitId: unitId || 0,
+      checkIn,
+      checkOut,
+      adults,
+      children,
+      totalAmount,
+    });
+
+    const fieldErrors: Record<string, string> = {};
+    const missingFields: string[] = [];
+    const extraDetails: string[] = [];
+    const fieldLabelMap: Record<string, string> = {
+      guestId: t('booking.guest'),
+      unitId: t('booking.unit'),
+      checkIn: t('booking.checkIn'),
+      checkOut: t('booking.checkOut'),
+      adults: t('booking.adults'),
+      totalAmount: t('booking.totalPrice'),
+      otaReference: t('booking.otaReference'),
+    };
+
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] || '');
+        if (!fieldErrors[key]) {
+          fieldErrors[key] = issue.message;
+        }
+        if (key === 'checkOut' && issue.message === t('booking.invalidDates')) {
+          extraDetails.push(t('booking.invalidDates'));
+        } else if (fieldLabelMap[key]) {
+          missingFields.push(fieldLabelMap[key]);
+        } else if (issue.message) {
+          extraDetails.push(issue.message);
+        }
+      }
+    }
+
+    // Required OTA reference check
+    if (!otaRefValidation.valid && otaRefValidation.errorKey) {
+      fieldErrors.otaReference = t(otaRefValidation.errorKey);
+      missingFields.push(t('booking.otaReference'));
+    }
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setErrors(fieldErrors);
+      showToast('error', formatMissingFieldsMessage(missingFields, t, extraDetails));
+      requestAnimationFrame(() => focusFirstInvalidField(formRef.current));
+      return;
+    }
+
+    // Fresh server-side duplicate check before creating/saving
+    setIsSubmitting(true);
+    try {
+      const freshMatches = await findPotentialDuplicateBookings({
+        guestId,
+        guestName,
+        checkIn,
+        sourceCode,
+        otaReference: otaReference.trim(),
+        excludeBookingId: initialBooking?.id,
+      });
+      setDuplicateMatches(freshMatches);
+      if (freshMatches.length > 0) {
+        setPendingDuplicateMatches(freshMatches);
+        setDuplicateConfirmOpen(true);
+        setIsSubmitting(false);
+        return;
+      }
+    } catch {
+      // Do not block saving if duplicate check fails transiently
+    }
+
+    await persistBooking();
+  };
+
   return (
     <form ref={formRef} onSubmit={handleSubmit} className="space-y-6 text-start" noValidate>
       {/* 1. Guest Section */}
@@ -407,6 +501,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           selectedGuestId={guestId}
           onSelectGuest={(g) => {
             setGuestId(g ? g.id : null);
+            setGuestName(g ? g.full_name : null);
             setErrors((prev) => ({ ...prev, guestId: '' }));
           }}
           error={errors.guestId}
@@ -543,19 +638,32 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             </Field>
 
             {sourceCode !== 'walk_in' ? (
-              <Field label={t('booking.otaReference')}>
+              <Field
+                label={t('booking.otaReference')}
+                required={isOta && (!isEdit || Boolean(initialBooking?.ota_reference) || initialBooking?.source_code !== sourceCode)}
+                error={errors.otaReference}
+              >
                 <Input
                   type="text"
+                  error={Boolean(errors.otaReference)}
                   placeholder={t('booking.otaReferencePlaceholder')}
                   value={otaReference}
                   onChange={(e) => {
                     const val = e.target.value;
                     setOtaReference(val);
+                    if (errors.otaReference) {
+                      setErrors((prev) => ({ ...prev, otaReference: '' }));
+                    }
                     if (!isEdit && paymentMethod === 'app') {
                       setPaymentRef(val);
                     }
                   }}
                 />
+                {!errors.otaReference && otaRefValidation.warningKey && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1 leading-snug">
+                    ⚠️ {t(otaRefValidation.warningKey)}
+                  </p>
+                )}
               </Field>
             ) : (
               <Field label={t('booking.dueDate')}>
@@ -851,6 +959,50 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         </Card>
       )}
 
+      {/* Potential Duplicate Booking Live Warning Banner */}
+      {duplicateMatches.length > 0 && (
+        <div className="p-4 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 space-y-2.5 text-start shadow-xs">
+          <div className="flex items-center gap-2 font-bold text-sm text-amber-900">
+            <span className="text-lg shrink-0">⚠️</span>
+            <span>{t('booking.duplicateWarningTitle')}</span>
+          </div>
+          <p className="text-xs text-amber-900/90 leading-relaxed">
+            {t('booking.duplicateWarningHint')}
+          </p>
+          <ul className="space-y-1.5">
+            {duplicateMatches.map((m) => (
+              <li
+                key={m.id}
+                className="text-xs bg-white/90 border border-amber-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-bold text-navy">{m.code}</span>
+                  <span className="font-semibold text-ink">{m.guest_name || '—'}</span>
+                  <span className="text-muted">({m.unit_name || '—'})</span>
+                  {m.ota_reference && (
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-stone/60 text-navy">
+                      #{m.ota_reference}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-navy">
+                    {formatIDRWithCommas(m.total_amount)}
+                  </span>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                    {m.matchType === 'both'
+                      ? t('booking.duplicateMatchBoth')
+                      : m.matchType === 'reference'
+                      ? t('booking.duplicateMatchRef')
+                      : t('booking.duplicateMatchGuestDate')}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Submit Buttons */}
       <div className="flex items-center justify-end gap-3">
         {onCancel && (
@@ -862,6 +1014,29 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           {isSubmitting ? t('common.loading') : isEdit ? t('booking.editTitle') : t('booking.createTitle')}
         </Button>
       </div>
+
+      {/* Pre-Submit Duplicate Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={duplicateConfirmOpen}
+        onClose={() => setDuplicateConfirmOpen(false)}
+        onConfirm={async () => {
+          setDuplicateConfirmOpen(false);
+          await persistBooking();
+        }}
+        title={t('booking.duplicateConfirmTitle')}
+        message={t('booking.duplicateConfirmMsg', {
+          details: pendingDuplicateMatches
+            .map(
+              (m) =>
+                `• ${m.code} | ${m.guest_name || '—'} | ${m.unit_name || '—'} | ${m.check_in}${
+                  m.ota_reference ? ` | #${m.ota_reference}` : ''
+                } | ${formatIDRWithCommas(m.total_amount)}`
+            )
+            .join('\n'),
+        })}
+        variant="danger"
+        loading={isSubmitting}
+      />
     </form>
   );
 };

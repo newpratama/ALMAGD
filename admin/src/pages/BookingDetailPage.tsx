@@ -21,9 +21,10 @@ import type { Payment, PaymentInsert, PaymentUpdate } from '../api/payments';
 import { useGuest } from '../api/guests';
 import { BookingReceipt } from '../components/booking/BookingReceipt';
 import { formatDateHuman, formatDateTimeNumeric } from '../lib/dates';
-import { formatIDR } from '../lib/money';
+import { formatIDR, formatIDRWithCommas } from '../lib/money';
 import { friendlyError } from '../lib/errors';
 import { isOtaSource } from '../lib/bookingHelpers';
+import { broadcastDataChange } from '../lib/broadcast';
 import { setUnitHousekeepingStatus } from '../lib/housekeeping';
 import { CancelBookingModal } from '../components/booking/CancelBookingModal';
 import { ExtendStayModal } from '../components/booking/ExtendStayModal';
@@ -40,6 +41,7 @@ import { PaymentStatusBadge } from '../components/booking/PaymentStatusBadge';
 import { SourceBadge } from '../components/booking/SourceBadge';
 import { PaymentList } from '../components/booking/PaymentList';
 import { PaymentForm } from '../components/booking/PaymentForm';
+import type { PaymentSubmitOptions } from '../components/booking/PaymentForm';
 import { BookingForm } from '../components/booking/BookingForm';
 import { useToast } from '../components/ui/Toast';
 
@@ -176,7 +178,10 @@ export const BookingDetailPage: React.FC = () => {
   };
 
   // Payment CRUD
-  const handlePaymentSubmit = async (data: PaymentInsert | PaymentUpdate) => {
+  const handlePaymentSubmit = async (
+    data: PaymentInsert | PaymentUpdate,
+    options?: PaymentSubmitOptions
+  ) => {
     try {
       if (editingPayment) {
         await updatePayment(editingPayment.id, data as PaymentUpdate);
@@ -185,10 +190,33 @@ export const BookingDetailPage: React.FC = () => {
         await createPayment(data as PaymentInsert);
         setIsAddPaymentOpen(false);
       }
+
+      if (options?.increaseBookingTotalBy && options.increaseBookingTotalBy > 0 && bookingId) {
+        const nextTotal = Number(booking.total_amount || 0) + options.increaseBookingTotalBy;
+        const upgradeNote = t('booking.overpaymentUpgradeNote', {
+          excess: formatIDRWithCommas(options.increaseBookingTotalBy),
+        });
+        const existingNotes = (booking.notes || '').trim();
+        const nextNotes = existingNotes ? `${existingNotes}\n${upgradeNote}` : upgradeNote;
+        await updateBookingMutation.mutateAsync({
+          id: bookingId,
+          updates: {
+            total_amount: nextTotal,
+            notes: nextNotes,
+          },
+        });
+      }
+
       showToast('success', t('common.success'));
       refetchPayments();
       refetchBooking();
       queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
+      broadcastDataChange('payments');
     } catch (err) {
       showToast('error', t(friendlyError(err)));
     }
@@ -203,6 +231,12 @@ export const BookingDetailPage: React.FC = () => {
       refetchPayments();
       refetchBooking();
       queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+      queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+      queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+      queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
+      broadcastDataChange('payments');
     } catch (err) {
       showToast('error', t(friendlyError(err)));
     }
@@ -637,6 +671,8 @@ export const BookingDetailPage: React.FC = () => {
         <PaymentForm
           bookingId={bookingId}
           bookingCode={booking.code}
+          bookingTotalAmount={Number(booking.total_amount || 0)}
+          currentPaidAmount={Number(booking.paid || 0)}
           defaultOtaRef={booking.ota_reference}
           defaultPaidOn={isOtaSource(booking.source_code) ? booking.check_in : undefined}
           defaultMethod={
@@ -660,6 +696,8 @@ export const BookingDetailPage: React.FC = () => {
           <PaymentForm
             bookingId={bookingId}
             bookingCode={booking.code}
+            bookingTotalAmount={Number(booking.total_amount || 0)}
+            currentPaidAmount={Number(booking.paid || 0)}
             defaultOtaRef={booking.ota_reference}
             initialPayment={editingPayment}
             onSubmit={handlePaymentSubmit}

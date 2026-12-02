@@ -155,3 +155,164 @@ export function formatLeadTime(checkInDate: string | null | undefined, baseDate:
     return null;
   }
 }
+
+export interface OtaReferenceValidationResult {
+  valid: boolean;
+  errorKey?: string;
+  warningKey?: string;
+}
+
+/**
+ * Validates OTA reference presence and checks channel-specific format conventions.
+ * Empty OTA references are blocked on new OTA bookings (and when switching to an OTA
+ * source or clearing an existing reference), while format mismatches emit a soft warning
+ * (e.g., entering a 10-digit Tiket.com Order ID instead of an 8-digit Itinerary ID).
+ */
+export function validateOtaReference(
+  sourceCode: string | null | undefined,
+  otaReference: string | null | undefined,
+  options?: {
+    isEdit?: boolean;
+    initialOtaReference?: string | null;
+    initialSourceCode?: string | null;
+  }
+): OtaReferenceValidationResult {
+  if (!isOtaSource(sourceCode)) {
+    return { valid: true };
+  }
+
+  const normalizedSource = (sourceCode || '').toLowerCase();
+  const trimmed = (otaReference || '').trim();
+  const isLegacyEmptyOnEdit = Boolean(
+    options?.isEdit &&
+      !(options.initialOtaReference || '').trim() &&
+      (options.initialSourceCode || '').toLowerCase() === normalizedSource
+  );
+
+  if (!trimmed) {
+    if (isLegacyEmptyOnEdit) {
+      return { valid: true, warningKey: 'booking.otaReferenceMissingLegacyWarning' };
+    }
+    return { valid: false, errorKey: 'booking.otaReferenceRequired' };
+  }
+
+  if (normalizedSource === 'tiket') {
+    if (/^\d{10,}$/.test(trimmed)) {
+      return { valid: true, warningKey: 'booking.tiketRefOrderIdWarning' };
+    }
+    if (!/^\d{8}$/.test(trimmed)) {
+      return { valid: true, warningKey: 'booking.tiketRefFormatWarning' };
+    }
+  } else if (normalizedSource === 'booking') {
+    if (!/^\d{10}$/.test(trimmed)) {
+      return { valid: true, warningKey: 'booking.bookingRefFormatWarning' };
+    }
+  } else if (normalizedSource === 'agoda') {
+    if (trimmed.length < 6) {
+      return { valid: true, warningKey: 'booking.otaRefShortWarning' };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Computes how much a non-refund payment would exceed the booking's current `total_amount`,
+ * e.g. when a guest pays an extra cash/transfer room upgrade on top of an already-paid OTA stay.
+ */
+export function calculateOverpaymentExcess(params: {
+  bookingTotalAmount?: number | null;
+  currentPaidAmount?: number | null;
+  paymentAmount: number;
+  isRefund?: boolean;
+  editingPreviousAmount?: number | null;
+}): number {
+  const {
+    bookingTotalAmount,
+    currentPaidAmount,
+    paymentAmount,
+    isRefund = false,
+    editingPreviousAmount = 0,
+  } = params;
+
+  if (
+    isRefund ||
+    !Number.isFinite(paymentAmount) ||
+    paymentAmount <= 0 ||
+    bookingTotalAmount === undefined ||
+    bookingTotalAmount === null ||
+    currentPaidAmount === undefined ||
+    currentPaidAmount === null
+  ) {
+    return 0;
+  }
+
+  const priorPaid = Math.max(0, Number(currentPaidAmount) - Number(editingPreviousAmount || 0));
+  const projectedPaid = priorPaid + paymentAmount;
+  const excess = Math.round(projectedPaid - Number(bookingTotalAmount));
+  return excess > 0 ? excess : 0;
+}
+
+/**
+ * Returns true if a booking is past checkout (`check_out < referenceDate`),
+ * still open (`confirmed` or `checked_in`), and fully paid (`balance <= 0`).
+ */
+export function isEligibleForAutoCheckout(
+  booking: {
+    status?: string | null;
+    check_out?: string | null;
+    balance?: number | null;
+  },
+  referenceDate: string
+): boolean {
+  if (booking.status !== 'confirmed' && booking.status !== 'checked_in') {
+    return false;
+  }
+  if (!booking.check_out || booking.check_out >= referenceDate) {
+    return false;
+  }
+  return Number(booking.balance ?? 0) <= 0;
+}
+
+const GUEST_TITLE_STOPWORDS = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'ibu', 'pak', 'bpk', 'tn', 'ny', 'sdr', 'sdri']);
+
+function normalizeGuestTokens(name: string | null | undefined): string[] {
+  if (!name) return [];
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff\s]/gi, ' ')
+    .split(/\s+/)
+    .map((tok) => tok.trim())
+    .filter((tok) => tok.length >= 2 && !GUEST_TITLE_STOPWORDS.has(tok));
+}
+
+/**
+ * Checks whether two guest names on the same check-in date and channel look like
+ * potential duplicates (e.g. "yulianto" vs "yulianto yulianto", or "andri prastyo" vs "andri agusetyono").
+ */
+export function doesGuestNameLookDuplicate(
+  nameA: string | null | undefined,
+  nameB: string | null | undefined
+): boolean {
+  const tokensA = normalizeGuestTokens(nameA);
+  const tokensB = normalizeGuestTokens(nameB);
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+
+  const joinedA = tokensA.join(' ');
+  const joinedB = tokensB.join(' ');
+  if (joinedA === joinedB) return true;
+
+  if (
+    (joinedA.length >= 4 && joinedB.includes(joinedA)) ||
+    (joinedB.length >= 4 && joinedA.includes(joinedB))
+  ) {
+    return true;
+  }
+
+  // First substantial name token match (min 4 chars) on the same date & channel
+  if (tokensA[0].length >= 4 && tokensA[0] === tokensB[0]) {
+    return true;
+  }
+
+  return false;
+}

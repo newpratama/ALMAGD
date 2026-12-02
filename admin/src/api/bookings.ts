@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { broadcastDataChange } from '../lib/broadcast';
+import { doesGuestNameLookDuplicate } from '../lib/bookingHelpers';
 import type { Database } from '../lib/database.types';
 
 export type BookingOverview = Database['public']['Views']['booking_overview']['Row'];
@@ -229,6 +230,171 @@ export async function fetchBookingAuditLog(bookingId: string): Promise<AuditLogE
 
   if (error) throw error;
   return data || [];
+}
+
+export interface DuplicateBookingMatch {
+  id: string;
+  code: string;
+  guest_name: string | null;
+  unit_name: string | null;
+  check_in: string;
+  check_out: string;
+  source_code: string | null;
+  ota_reference: string | null;
+  total_amount: number;
+  status: string;
+  matchType: 'reference' | 'guest_and_date' | 'both';
+}
+
+export async function findPotentialDuplicateBookings(params: {
+  guestId?: string | null;
+  guestName?: string | null;
+  checkIn: string;
+  sourceCode: string;
+  otaReference?: string | null;
+  excludeBookingId?: string;
+}): Promise<DuplicateBookingMatch[]> {
+  if (!supabase) return [];
+  const { guestId, guestName, checkIn, sourceCode, otaReference, excludeBookingId } = params;
+  const trimmedRef = (otaReference || '').trim();
+  const hasRef = sourceCode !== 'walk_in' && trimmedRef.length > 0;
+  const hasGuestAndDate = Boolean((guestId || (guestName && guestName.trim())) && checkIn && checkIn.length >= 10);
+
+  if (!hasRef && !hasGuestAndDate) return [];
+
+  const matches = new Map<string, DuplicateBookingMatch>();
+
+  if (hasRef) {
+    let refQuery = supabase
+      .from('booking_overview')
+      .select('id, code, guest_id, guest_name, unit_name, check_in, check_out, source_code, ota_reference, total_amount, status')
+      .eq('source_code', sourceCode)
+      .eq('ota_reference', trimmedRef)
+      .neq('status', 'cancelled')
+      .limit(10);
+
+    if (excludeBookingId) {
+      refQuery = refQuery.neq('id', excludeBookingId);
+    }
+
+    const { data, error } = await refQuery;
+    if (!error && data) {
+      for (const row of data) {
+        if (!row.id) continue;
+        matches.set(row.id, {
+          id: row.id,
+          code: row.code || '',
+          guest_name: row.guest_name,
+          unit_name: row.unit_name,
+          check_in: row.check_in || '',
+          check_out: row.check_out || '',
+          source_code: row.source_code,
+          ota_reference: row.ota_reference,
+          total_amount: Number(row.total_amount || 0),
+          status: row.status || '',
+          matchType: 'reference',
+        });
+      }
+    }
+  }
+
+  if (hasGuestAndDate) {
+    let dayQuery = supabase
+      .from('booking_overview')
+      .select('id, code, guest_id, guest_name, unit_name, check_in, check_out, source_code, ota_reference, total_amount, status')
+      .eq('check_in', checkIn)
+      .eq('source_code', sourceCode)
+      .neq('status', 'cancelled')
+      .limit(50);
+
+    if (excludeBookingId) {
+      dayQuery = dayQuery.neq('id', excludeBookingId);
+    }
+
+    const { data, error } = await dayQuery;
+    if (!error && data) {
+      for (const row of data) {
+        if (!row.id) continue;
+        const isSameGuest =
+          (Boolean(guestId) && row.guest_id === guestId) ||
+          doesGuestNameLookDuplicate(guestName, row.guest_name);
+        if (!isSameGuest) continue;
+
+        const existing = matches.get(row.id);
+        if (existing) {
+          existing.matchType = 'both';
+        } else {
+          matches.set(row.id, {
+            id: row.id,
+            code: row.code || '',
+            guest_name: row.guest_name,
+            unit_name: row.unit_name,
+            check_in: row.check_in || '',
+            check_out: row.check_out || '',
+            source_code: row.source_code,
+            ota_reference: row.ota_reference,
+            total_amount: Number(row.total_amount || 0),
+            status: row.status || '',
+            matchType: 'guest_and_date',
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(matches.values());
+}
+
+export async function fetchExpiredPaidBookings(referenceDate: string): Promise<BookingOverview[]> {
+  if (!supabase || !referenceDate) return [];
+  const { data, error } = await supabase
+    .from('booking_overview')
+    .select('*')
+    .in('status', ['confirmed', 'checked_in'])
+    .lt('check_out', referenceDate)
+    .lte('balance', 0)
+    .order('check_out', { ascending: true })
+    .limit(200);
+
+  if (error) throw error;
+  return (data || []) as BookingOverview[];
+}
+
+export async function closeExpiredPaidBookings(ids: string[]): Promise<number> {
+  if (!supabase) throw new Error('Supabase not configured');
+  if (ids.length === 0) return 0;
+
+  const { error } = await supabase
+    .from('bookings')
+    .update({ status: 'checked_out' })
+    .in('id', ids)
+    .in('status', ['confirmed', 'checked_in']);
+
+  if (error) throw error;
+  return ids.length;
+}
+
+export function useExpiredPaidBookings(referenceDate: string) {
+  return useQuery({
+    queryKey: ['bookings', 'expired-paid', referenceDate],
+    queryFn: () => fetchExpiredPaidBookings(referenceDate),
+    enabled: Boolean(referenceDate),
+    staleTime: 1000 * 60 * 2,
+  });
+}
+
+export function useCloseExpiredPaidBookings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: closeExpiredPaidBookings,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      broadcastDataChange('bookings');
+    },
+  });
 }
 
 export function useBookingSources() {

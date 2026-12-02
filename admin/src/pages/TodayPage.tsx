@@ -5,11 +5,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n/I18nProvider';
 import { supabase } from '../lib/supabase';
+import { useCloseExpiredPaidBookings } from '../api/bookings';
 import type { BookingOverview } from '../api/bookings';
 import { todayISO, addDaysISO, formatDateHuman } from '../lib/dates';
 import { formatIDR } from '../lib/money';
 import { friendlyError } from '../lib/errors';
-import { isOtaSource, formatLeadTime } from '../lib/bookingHelpers';
+import { isEligibleForAutoCheckout, isOtaSource, formatLeadTime } from '../lib/bookingHelpers';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { DateInput } from '../components/ui/DateInput';
@@ -24,6 +25,7 @@ import { StatusBadge } from '../components/booking/StatusBadge';
 import { PaymentStatusBadge } from '../components/booking/PaymentStatusBadge';
 import { HousekeepingBadge } from '../components/housekeeping/HousekeepingBadge';
 import { HousekeepingPanel } from '../components/housekeeping/HousekeepingPanel';
+import { TodayBookingCard, TodayPaymentCard } from '../components/today/TodayBookingCard';
 import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { formatUnitNameForLang } from '../lib/reportChannels';
 import { setUnitHousekeepingStatus } from '../lib/housekeeping';
@@ -65,9 +67,44 @@ export const TodayPage: React.FC = () => {
   const isManager = role === 'manager';
   const [selectedDate, setSelectedDate] = useState<string>(todayISO());
   const [checkoutTarget, setCheckoutTarget] = useState<BookingOverview | null>(null);
+  const [confirmCloseExpiredOpen, setConfirmCloseExpiredOpen] = useState(false);
   const [occupiedFilter, setOccupiedFilter] = useState<'all' | 'villas' | 'rooms'>('all');
   const [occupiedSearch, setOccupiedSearch] = useState<string>('');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<'all' | 'cash' | 'transfer' | 'app'>('all');
+
+  type TodayTab = 'movements' | 'occupied' | 'overdue' | 'unpaid' | 'payments' | 'housekeeping' | 'all';
+  const [activeTab, setActiveTab] = useState<TodayTab>('movements');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>(() => {
+    try {
+      const saved = localStorage.getItem('almagd_today_view_mode');
+      if (saved === 'table' || saved === 'cards') return saved;
+    } catch {}
+    return 'cards';
+  });
+
+  const handleSetViewMode = (mode: 'cards' | 'table') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('almagd_today_view_mode', mode);
+    } catch {}
+  };
+
+  const selectTab = (tab: TodayTab) => {
+    setActiveTab(tab);
+    if (tab === 'movements' || tab === 'all') {
+      setIsArrivalsOpen(true);
+      setIsDeparturesOpen(true);
+    }
+    if (tab === 'occupied' || tab === 'all') setIsOccupiedOpen(true);
+    if (tab === 'overdue' || tab === 'all') setIsOverdueOpen(true);
+    if (tab === 'unpaid' || tab === 'all') setIsUnpaidOpen(true);
+    if (tab === 'payments' || tab === 'all') setIsTodayPaymentsOpen(true);
+  };
+
+  const showSection = (tab: TodayTab) =>
+    activeTab === 'all' || activeTab === tab;
+  const sectionClass = (tab: TodayTab) =>
+    showSection(tab) ? '' : 'hidden print:block';
 
   // Collapsible sections state
   const [isArrivalsOpen, setIsArrivalsOpen] = useState(true);
@@ -233,6 +270,30 @@ export const TodayPage: React.FC = () => {
       return (data || []) as BookingOverview[];
     },
   });
+
+  const closableExpiredPaid = useMemo(
+    () => overdueBookings.filter((b) => isEligibleForAutoCheckout(b, selectedDate)),
+    [overdueBookings, selectedDate]
+  );
+
+  const closeExpiredMutation = useCloseExpiredPaidBookings();
+
+  const handleCloseExpiredPaidConfirm = async () => {
+    const ids = closableExpiredPaid
+      .map((b) => b.id)
+      .filter((id): id is string => Boolean(id));
+    if (ids.length === 0) {
+      setConfirmCloseExpiredOpen(false);
+      return;
+    }
+    try {
+      const closedCount = await closeExpiredMutation.mutateAsync(ids);
+      setConfirmCloseExpiredOpen(false);
+      showToast('success', t('today.closeExpiredPaidSuccess', { count: closedCount }));
+    } catch (err) {
+      showToast('error', t(friendlyError(err)));
+    }
+  };
 
   // Status mutation (Check-in / Check-out)
   const updateStatusMutation = useMutation({
@@ -606,52 +667,283 @@ export const TodayPage: React.FC = () => {
         </div>
       </div>
 
-      {/* KPI Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 print-grid-4 print-avoid-break">
-        <StatCard
-          title={t('stats.occupancy')}
-          value={`${occupiedRoomsCount} / ${totalOperationalRooms}`}
-          subtitle={`${occupancyPercent}%`}
-          variant="gold"
-        />
-        <StatCard
-          title={t('stats.arrivalsToday')}
-          value={arrivals.length}
-          variant="navy"
-        />
-        <StatCard
-          title={t('stats.departuresToday')}
-          value={departures.length}
-          variant="default"
-        />
-        <StatCard
-          title={t('today.occupiedUnitsTitle')}
-          value={inHouse.length}
-          subtitle={`🏛️ ${occupiedVillasCount} | 🚪 ${occupiedRoomsOnlyCount}`}
-          variant="success"
-        />
+      {/* KPI Stat Cards (Clickable for instant section navigation) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 print-grid-4 print-avoid-break">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => selectTab('occupied')}
+          onKeyDown={(e) => e.key === 'Enter' && selectTab('occupied')}
+          className={`cursor-pointer rounded-xl transition-all hover:scale-[1.01] ${
+            activeTab === 'occupied' ? 'ring-2 ring-gold ring-offset-2' : ''
+          }`}
+        >
+          <StatCard
+            title={t('stats.occupancy')}
+            value={`${occupiedRoomsCount} / ${totalOperationalRooms}`}
+            subtitle={`${occupancyPercent}%`}
+            variant="gold"
+          />
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => selectTab('movements')}
+          onKeyDown={(e) => e.key === 'Enter' && selectTab('movements')}
+          className={`cursor-pointer rounded-xl transition-all hover:scale-[1.01] ${
+            activeTab === 'movements' ? 'ring-2 ring-navy ring-offset-2' : ''
+          }`}
+        >
+          <StatCard
+            title={t('stats.arrivalsToday')}
+            value={arrivals.length}
+            variant="navy"
+          />
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => selectTab('movements')}
+          onKeyDown={(e) => e.key === 'Enter' && selectTab('movements')}
+          className="cursor-pointer rounded-xl transition-all hover:scale-[1.01]"
+        >
+          <StatCard
+            title={t('stats.departuresToday')}
+            value={departures.length}
+            variant="default"
+          />
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => selectTab('occupied')}
+          onKeyDown={(e) => e.key === 'Enter' && selectTab('occupied')}
+          className={`cursor-pointer rounded-xl transition-all hover:scale-[1.01] ${
+            activeTab === 'occupied' ? 'ring-2 ring-emerald-500 ring-offset-2' : ''
+          }`}
+        >
+          <StatCard
+            title={t('today.occupiedUnitsTitle')}
+            value={inHouse.length}
+            subtitle={`🏛️ ${occupiedVillasCount} | 🚪 ${occupiedRoomsOnlyCount}`}
+            variant="success"
+          />
+        </div>
       </div>
 
       {/* Manager Specific Cards */}
       {isManager && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 print-grid-2 print-avoid-break">
-          <StatCard
-            title={t('stats.receivedToday')}
-            value={formatIDR(totalReceived)}
-            subtitle={`💵 ${formatIDR(cashTotal)} | 🏦 ${formatIDR(transferTotal)} | 📱 ${formatIDR(appTotal)}`}
-            variant="success"
-          />
-          <StatCard
-            title={t('stats.outstandingBalance')}
-            value={formatIDR(totalOutstanding)}
-            subtitle={`${unpaidBookings.length} ${t('nav.bookings')}`}
-            variant="danger"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 print-grid-2 print-avoid-break">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => selectTab('payments')}
+            onKeyDown={(e) => e.key === 'Enter' && selectTab('payments')}
+            className={`cursor-pointer rounded-xl transition-all hover:scale-[1.01] ${
+              activeTab === 'payments' ? 'ring-2 ring-emerald-500 ring-offset-2' : ''
+            }`}
+          >
+            <StatCard
+              title={t('stats.receivedToday')}
+              value={formatIDR(totalReceived)}
+              subtitle={`💵 ${formatIDR(cashTotal)} | 🏦 ${formatIDR(transferTotal)} | 📱 ${formatIDR(appTotal)}`}
+              variant="success"
+            />
+          </div>
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => selectTab('unpaid')}
+            onKeyDown={(e) => e.key === 'Enter' && selectTab('unpaid')}
+            className={`cursor-pointer rounded-xl transition-all hover:scale-[1.01] ${
+              activeTab === 'unpaid' ? 'ring-2 ring-danger ring-offset-2' : ''
+            }`}
+          >
+            <StatCard
+              title={t('stats.outstandingBalance')}
+              value={formatIDR(totalOutstanding)}
+              subtitle={`${unpaidBookings.length} ${t('nav.bookings')}`}
+              variant="danger"
+            />
+          </div>
         </div>
       )}
 
-      {/* Housekeeping Real-time Status Panel */}
-      <HousekeepingPanel />
+      {/* Compact Section Tabs + Cards/Table View Toggle */}
+      <div className="bg-white p-2.5 sm:p-3 rounded-2xl border border-line shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 no-print">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          {(
+            [
+              {
+                id: 'movements' as TodayTab,
+                icon: '🔄',
+                label: t('today.tabMovements'),
+                count: arrivals.length + departures.length,
+                danger: false,
+              },
+              {
+                id: 'occupied' as TodayTab,
+                icon: '🏛️',
+                label: t('today.tabOccupied'),
+                count: inHouse.length,
+                danger: false,
+              },
+              {
+                id: 'overdue' as TodayTab,
+                icon: '⚠️',
+                label: t('today.tabOverdue'),
+                count: overdueBookings.length,
+                danger: overdueBookings.length > 0,
+              },
+              {
+                id: 'unpaid' as TodayTab,
+                icon: '💳',
+                label: t('today.tabUnpaid'),
+                count: unpaidBookings.length,
+                danger: unpaidBookings.length > 0,
+              },
+              ...(isManager
+                ? [
+                    {
+                      id: 'payments' as TodayTab,
+                      icon: '💰',
+                      label: t('today.tabPayments'),
+                      count: todayPayments.length,
+                      danger: false,
+                    },
+                  ]
+                : []),
+              {
+                id: 'housekeeping' as TodayTab,
+                icon: '🧹',
+                label: t('today.tabHousekeeping'),
+                count: null,
+                danger: false,
+              },
+              {
+                id: 'all' as TodayTab,
+                icon: '📋',
+                label: t('today.tabAll'),
+                count: null,
+                danger: false,
+              },
+            ]
+          ).map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all border ${
+                  isActive
+                    ? 'bg-navy text-white border-navy shadow-xs'
+                    : tab.danger
+                    ? 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                    : 'bg-stone/40 text-ink border-transparent hover:bg-stone/70'
+                }`}
+              >
+                <span>{tab.icon}</span>
+                <span>{tab.label}</span>
+                {tab.count !== null && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : tab.danger
+                        ? 'bg-danger text-white'
+                        : 'bg-white text-navy border border-line/70'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Cards / Table View Toggle */}
+        <div className="flex items-center justify-between lg:justify-end gap-2 shrink-0 border-t lg:border-t-0 border-line/60 pt-2 lg:pt-0">
+          {activeTab === 'all' && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={expandAll}
+                className="text-[11px] text-navy hover:text-blue-700 font-semibold px-2 py-1 rounded bg-stone/40 hover:bg-stone/60 border border-line/60"
+              >
+                ▲ {t('common.expandAll')}
+              </button>
+              <button
+                type="button"
+                onClick={collapseAll}
+                className="text-[11px] text-muted hover:text-navy font-semibold px-2 py-1 rounded bg-stone/40 hover:bg-stone/60 border border-line/60"
+              >
+                ▼ {t('common.collapseAll')}
+              </button>
+            </div>
+          )}
+
+          <div className="inline-flex items-center bg-stone/50 p-1 rounded-xl border border-line text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => handleSetViewMode('cards')}
+              className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+                viewMode === 'cards'
+                  ? 'bg-navy text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              <span>⊞</span>
+              <span>{t('today.viewCards')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetViewMode('table')}
+              className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 ${
+                viewMode === 'table'
+                  ? 'bg-navy text-white shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              <span>☰</span>
+              <span>{t('today.viewTable')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Urgent Overdue Banner when viewing other tabs */}
+      {overdueBookings.length > 0 && activeTab !== 'overdue' && activeTab !== 'all' && (
+        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2.5 no-print text-start">
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950">
+            <span>⚠️</span>
+            <span>{t('today.overdueQuickBanner', { count: overdueBookings.length })}</span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {closableExpiredPaid.length > 0 && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setConfirmCloseExpiredOpen(true)}
+                disabled={closeExpiredMutation.isPending}
+              >
+                ✅ {t('today.closeExpiredPaidBtn', { count: closableExpiredPaid.length })}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => selectTab('overdue')}>
+              {t('today.overdueQuickViewBtn')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Housekeeping Real-time Status Panel (shown on Housekeeping or All tab) */}
+      {(activeTab === 'housekeeping' || activeTab === 'all') && (
+        <div className="no-print">
+          <HousekeepingPanel />
+        </div>
+      )}
 
       {/* Main Content Sections */}
       {isLoading ? (
@@ -660,37 +952,12 @@ export const TodayPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Quick Collapse / Expand All Toolbar */}
-          <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted no-print">
-            <span className="font-semibold text-navy flex items-center gap-1.5">
-              <span>📋</span>
-              <span>{t('today.sectionsControl')}</span>
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={expandAll}
-                className="text-xs text-navy hover:text-blue-700 font-semibold flex items-center gap-1 px-2.5 py-1 rounded bg-stone/40 hover:bg-stone/60 border border-line/60 transition-all"
-              >
-                <span>▲</span>
-                <span>{t('common.expandAll')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={collapseAll}
-                className="text-xs text-muted hover:text-navy font-semibold flex items-center gap-1 px-2.5 py-1 rounded bg-stone/40 hover:bg-stone/60 border border-line/60 transition-all"
-              >
-                <span>▼</span>
-                <span>{t('common.collapseAll')}</span>
-              </button>
-            </div>
-          </div>
-
           {/* Overdue Bookings Alert */}
           {overdueBookings.length > 0 && (
+            <div className={sectionClass('overdue')}>
             <Card className="border-warning/60 bg-warning/5">
               <div
-                className="flex items-center justify-between gap-3 mb-4 cursor-pointer select-none"
+                className="flex flex-wrap items-center justify-between gap-3 mb-4 cursor-pointer select-none"
                 onClick={() => setIsOverdueOpen(!isOverdueOpen)}
               >
                 <div className="flex items-center gap-2">
@@ -702,21 +969,54 @@ export const TodayPage: React.FC = () => {
                     </span>
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsOverdueOpen(!isOverdueOpen);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-warning/20 hover:bg-warning/30 text-xs font-bold text-warning-text transition-all border border-warning/40"
-                >
-                  <span className="text-[11px]">{isOverdueOpen ? t('common.collapse') : t('common.expand')}</span>
-                  <span className="text-xs font-bold">{isOverdueOpen ? '▲' : '▼'}</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap no-print">
+                  {closableExpiredPaid.length > 0 && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmCloseExpiredOpen(true);
+                      }}
+                      disabled={closeExpiredMutation.isPending}
+                    >
+                      ✅ {t('today.closeExpiredPaidBtn', { count: closableExpiredPaid.length })}
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsOverdueOpen(!isOverdueOpen);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-warning/20 hover:bg-warning/30 text-xs font-bold text-warning-text transition-all border border-warning/40"
+                  >
+                    <span className="text-[11px]">{isOverdueOpen ? t('common.collapse') : t('common.expand')}</span>
+                    <span className="text-xs font-bold">{isOverdueOpen ? '▲' : '▼'}</span>
+                  </button>
+                </div>
               </div>
 
               {isOverdueOpen && (
                 <div className="animate-fadeIn">
+                  {viewMode === 'cards' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                      {overdueBookings.map((b) => (
+                        <TodayBookingCard
+                          key={b.id}
+                          booking={b}
+                          mode="overdue"
+                          selectedDate={selectedDate}
+                          isUpdating={updateStatusMutation.isPending}
+                          onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          onPayBalance={(id) => navigate(`/bookings/${id}?action=pay`)}
+                          onCheckIn={handleCheckIn}
+                          onCheckOut={handleCheckOut}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                   <Table>
                     <Thead>
                       <Tr>
@@ -732,7 +1032,7 @@ export const TodayPage: React.FC = () => {
                     <Tbody>
                       {overdueBookings.map((b) => {
                         const isOverdueCheckOut =
-                          b.status === 'checked_in' && b.check_out && b.check_out < selectedDate;
+                          Boolean(b.check_out && b.check_out < selectedDate);
                         return (
                           <Tr key={b.id} className="hover:bg-warning/10">
                             <Td
@@ -755,7 +1055,7 @@ export const TodayPage: React.FC = () => {
                               </Badge>
                             </Td>
                             <Td className="no-print">
-                              {b.status === 'confirmed' ? (
+                              {b.status === 'confirmed' && !isOverdueCheckOut ? (
                                 <Button
                                   variant="primary"
                                   size="sm"
@@ -780,12 +1080,15 @@ export const TodayPage: React.FC = () => {
                       })}
                     </Tbody>
                   </Table>
+                  </div>
                 </div>
               )}
             </Card>
+            </div>
           )}
 
           {/* 1. Arrivals Today (وصول اليوم) - First Operational Section */}
+          <div className={sectionClass('movements')}>
           <Card>
             <div
               className="flex items-center justify-between gap-3 mb-4 cursor-pointer select-none"
@@ -827,6 +1130,24 @@ export const TodayPage: React.FC = () => {
                     className="py-8"
                   />
                 ) : (
+                  <>
+                  {viewMode === 'cards' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                      {arrivals.map((b) => (
+                        <TodayBookingCard
+                          key={b.id}
+                          booking={b}
+                          mode="arrival"
+                          selectedDate={selectedDate}
+                          isUpdating={updateStatusMutation.isPending}
+                          onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          onPayBalance={(id) => navigate(`/bookings/${id}?action=pay`)}
+                          onCheckIn={handleCheckIn}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                   <Table>
                     <Thead>
                       <Tr>
@@ -935,12 +1256,16 @@ export const TodayPage: React.FC = () => {
                       ))}
                     </Tbody>
                   </Table>
+                  </div>
+                  </>
                 )}
               </div>
             )}
           </Card>
+          </div>
 
           {/* 2. Departures Today (مغادرة اليوم) - Second Operational Section */}
+          <div className={sectionClass('movements')}>
           <Card>
             <div
               className="flex items-center justify-between gap-3 mb-4 cursor-pointer select-none"
@@ -982,6 +1307,24 @@ export const TodayPage: React.FC = () => {
                     className="py-8"
                   />
                 ) : (
+                  <>
+                  {viewMode === 'cards' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                      {departures.map((b) => (
+                        <TodayBookingCard
+                          key={b.id}
+                          booking={b}
+                          mode="departure"
+                          selectedDate={selectedDate}
+                          isUpdating={updateStatusMutation.isPending}
+                          onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          onPayBalance={(id) => navigate(`/bookings/${id}?action=pay`)}
+                          onCheckOut={handleCheckOut}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                   <Table>
                     <Thead>
                       <Tr>
@@ -1090,12 +1433,16 @@ export const TodayPage: React.FC = () => {
                       ))}
                     </Tbody>
                   </Table>
+                  </div>
+                  </>
                 )}
               </div>
             )}
           </Card>
+          </div>
 
           {/* 3. Occupied Units Today (الفلل والغرف الممتلئة فقط) - Third Operational Section */}
+          <div className={sectionClass('occupied')}>
           <Card className="border-gold/40 shadow-sm">
             <div
               className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4 cursor-pointer select-none"
@@ -1182,6 +1529,25 @@ export const TodayPage: React.FC = () => {
                 {occupiedUnits.length === 0 ? (
                   <EmptyState title={t('today.noOccupiedUnits')} className="py-8" />
                 ) : (
+                  <>
+                  {viewMode === 'cards' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                      {occupiedUnits.map((b) => (
+                        <TodayBookingCard
+                          key={b.id}
+                          booking={b}
+                          mode="occupied"
+                          selectedDate={selectedDate}
+                          isUpdating={updateStatusMutation.isPending}
+                          onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          onPayBalance={(id) => navigate(`/bookings/${id}?action=pay`)}
+                          onCheckIn={handleCheckIn}
+                          onCheckOut={handleCheckOut}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                   <Table className="print-table-dense">
                     <Thead>
                       <Tr>
@@ -1315,12 +1681,16 @@ export const TodayPage: React.FC = () => {
                       })}
                     </Tbody>
                   </Table>
+                  </div>
+                  </>
                 )}
               </div>
             )}
           </Card>
+          </div>
 
           {/* 4. Unpaid Bookings (مبالغ الحجوزات غير المسددة) - Fourth Operational Section */}
+          <div className={sectionClass('unpaid')}>
           <Card>
             <div
               className="flex items-center justify-between gap-3 mb-4 cursor-pointer select-none"
@@ -1365,6 +1735,23 @@ export const TodayPage: React.FC = () => {
                     className="py-8"
                   />
                 ) : (
+                  <>
+                  {viewMode === 'cards' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                      {unpaidBookings.map((b) => (
+                        <TodayBookingCard
+                          key={b.id}
+                          booking={b}
+                          mode="unpaid"
+                          selectedDate={selectedDate}
+                          isUpdating={updateStatusMutation.isPending}
+                          onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          onPayBalance={(id) => navigate(`/bookings/${id}?action=pay`)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                   <Table>
                     <Thead>
                       <Tr>
@@ -1424,13 +1811,17 @@ export const TodayPage: React.FC = () => {
                       ))}
                     </Tbody>
                   </Table>
+                  </div>
+                  </>
                 )}
               </div>
             )}
           </Card>
+          </div>
 
           {/* 5. Manager Section: Payments Received Today */}
           {isManager && (
+            <div className={sectionClass('payments')}>
             <Card className="border-emerald-200/60 shadow-sm">
               <div
                 className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4 select-none"
@@ -1600,6 +1991,19 @@ export const TodayPage: React.FC = () => {
                       className="py-8"
                     />
                   ) : (
+                    <>
+                    {viewMode === 'cards' && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 no-print">
+                        {filteredPayments.map((p) => (
+                          <TodayPaymentCard
+                            key={p.id}
+                            payment={p}
+                            onOpenBooking={(id) => navigate(`/bookings/${id}`)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <div className={viewMode === 'cards' ? 'hidden print:block' : ''}>
                     <Table className="print-table-dense">
                       <Thead>
                         <Tr>
@@ -1730,10 +2134,13 @@ export const TodayPage: React.FC = () => {
                         })}
                       </Tbody>
                     </Table>
+                    </div>
+                    </>
                   )}
                 </div>
               )}
             </Card>
+            </div>
           )}
         </div>
       )}
@@ -1749,6 +2156,18 @@ export const TodayPage: React.FC = () => {
         variant="danger"
         onConfirm={confirmCheckoutWithBalance}
         onClose={() => setCheckoutTarget(null)}
+      />
+
+      {/* Confirmation Dialog for Bulk Close Expired Fully-Paid Bookings */}
+      <ConfirmDialog
+        isOpen={confirmCloseExpiredOpen}
+        title={t('today.closeExpiredPaidConfirmTitle')}
+        message={t('today.closeExpiredPaidConfirmMsg', { count: closableExpiredPaid.length })}
+        confirmLabel={t('today.closeExpiredPaidBtn', { count: closableExpiredPaid.length })}
+        variant="primary"
+        loading={closeExpiredMutation.isPending}
+        onConfirm={handleCloseExpiredPaidConfirm}
+        onClose={() => setConfirmCloseExpiredOpen(false)}
       />
     </div>
   );

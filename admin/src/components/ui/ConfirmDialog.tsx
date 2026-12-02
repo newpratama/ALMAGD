@@ -50,7 +50,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         </>
       }
     >
-      <p className="text-sm text-ink/80 leading-relaxed">{message}</p>
+      <p className="text-sm text-ink/80 leading-relaxed whitespace-pre-line">{message}</p>
     </Modal>
   );
 };

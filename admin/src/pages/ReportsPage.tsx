@@ -13,7 +13,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { BarChart3, Building2, RefreshCw } from 'lucide-react';
+import { BarChart3, Building2, FileSpreadsheet, RefreshCw } from 'lucide-react';
 import { useI18n } from '../i18n/I18nProvider';
 import { supabase } from '../lib/supabase';
 import { useBookingSources, type BookingOverview } from '../api/bookings';
@@ -37,6 +37,7 @@ import { StatusBadge } from '../components/booking/StatusBadge';
 import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { AppChannelsRevenueReport, type AppChannelItem } from '../components/report/AppChannelsRevenueReport';
+import { OtaReconciliationPanel } from '../components/report/OtaReconciliationPanel';
 import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import {
   filterOperationalRowsByPayment,
@@ -135,6 +136,7 @@ export interface DailyReportRow {
 export const ReportsPage: React.FC = () => {
   const { t, lang } = useI18n();
   const navigate = useNavigate();
+  const [activeSection, setActiveSection] = useState<'general' | 'reconcile'>('general');
 
   const [periodMode, setPeriodMode] = useState<PeriodMode>(() => {
     try {
@@ -1464,30 +1466,36 @@ export const ReportsPage: React.FC = () => {
     <div className="space-y-6 text-start">
       {/* Official Print Header */}
       <PrintReportHeader
-        title={t('nav.reports')}
+        title={activeSection === 'reconcile' ? t('report.reconcileTitle') : t('nav.reports')}
         subtitle={
-          isSingleDay
+          activeSection === 'reconcile'
+            ? undefined
+            : isSingleDay
             ? formatDateHuman(from, lang)
             : `${formatDateHuman(from, lang)} ➔ ${formatDateHuman(to, lang)}`
         }
-        meta={[
-          {
-            label: lang === 'ar' ? 'الفترة' : 'Periode',
-            value: isSingleDay ? from : `${from} ➔ ${to}`,
-          },
-          {
-            label: t('report.kpiOccupancy'),
-            value: `${kpis.occupancyPercent}% (${kpis.totalOccupied} ${t('report.roomNights')})`,
-          },
-          ...(activePaymentFilterLabel
-            ? [
+        meta={
+          activeSection === 'reconcile'
+            ? []
+            : [
                 {
-                  label: t('common.filter'),
-                  value: activePaymentFilterLabel,
+                  label: lang === 'ar' ? 'الفترة' : 'Periode',
+                  value: isSingleDay ? from : `${from} ➔ ${to}`,
                 },
+                {
+                  label: t('report.kpiOccupancy'),
+                  value: `${kpis.occupancyPercent}% (${kpis.totalOccupied} ${t('report.roomNights')})`,
+                },
+                ...(activePaymentFilterLabel
+                  ? [
+                      {
+                        label: t('common.filter'),
+                        value: activePaymentFilterLabel,
+                      },
+                    ]
+                  : []),
               ]
-            : []),
-        ]}
+        }
       />
 
       {/* Header & Print/Export Bar */}
@@ -1534,15 +1542,20 @@ export const ReportsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Navigation Tabs between General Reports & Unit Revenue */}
-      <div className="flex items-center gap-2 border-b border-line pb-3 no-print">
-        <Link
-          to="/reports"
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-navy text-white shadow-xs"
+      {/* Navigation Tabs between General Reports, Unit Revenue & OTA Reconciliation */}
+      <div className="flex items-center gap-2 flex-wrap border-b border-line pb-3 no-print">
+        <button
+          type="button"
+          onClick={() => setActiveSection('general')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            activeSection === 'general'
+              ? 'bg-navy text-white shadow-xs'
+              : 'bg-white text-muted hover:text-ink hover:bg-stone/40 border border-line'
+          }`}
         >
           <BarChart3 className="w-4 h-4 text-gold" />
           <span>{lang === 'ar' ? 'التقارير المالية والتشغيلية' : 'Laporan Operasional & Keuangan'}</span>
-        </Link>
+        </button>
         <Link
           to="/reports/units"
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white text-muted hover:text-ink hover:bg-stone/40 border border-line transition-colors"
@@ -1550,9 +1563,25 @@ export const ReportsPage: React.FC = () => {
           <Building2 className="w-4 h-4 text-gold" />
           <span>{lang === 'ar' ? 'دخل وأداء الوحدات (الفلل والغرف)' : 'Kinerja Unit (Villa & Kamar)'}</span>
         </Link>
+        <button
+          type="button"
+          onClick={() => setActiveSection('reconcile')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            activeSection === 'reconcile'
+              ? 'bg-navy text-white shadow-xs'
+              : 'bg-white text-muted hover:text-ink hover:bg-stone/40 border border-line'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4 text-gold" />
+          <span>{t('report.reconcileTab')}</span>
+        </button>
       </div>
 
-      {/* Period Picker */}
+      {activeSection === 'reconcile' ? (
+        <OtaReconciliationPanel />
+      ) : (
+        <>
+          {/* Period Picker */}
       <div className="bg-white p-4 rounded-xl border border-line shadow-sm space-y-3 no-print">
         <div className="flex items-center gap-2 flex-wrap">
           {(['today', 'yesterday', 'singleDay', 'thisMonth', 'lastMonth', 'thisQuarter', 'thisYear', 'custom'] as PeriodMode[]).map(
@@ -2618,6 +2647,8 @@ export const ReportsPage: React.FC = () => {
             </Table>
           </Card>
         </div>
+      )}
+        </>
       )}
     </div>
   );
