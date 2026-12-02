@@ -1,19 +1,28 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
+import { findSimilarGuests } from '../../api/guests';
+import type { Guest, GuestInsert, GuestListItem, GuestUpdate } from '../../api/guests';
+import type { GuestMatchReason, SimilarGuestMatch } from '../../lib/guestSimilarity';
+import { formatDateHuman } from '../../lib/dates';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
 import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { NationalitySelect } from './NationalitySelect';
 import { findNationalityOption } from '../../lib/nationalities';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
 import { useToast } from '../ui/Toast';
-import type { Guest, GuestInsert, GuestUpdate } from '../../api/guests';
 
 export interface GuestFormProps {
   initialData?: Partial<Guest>;
   onSubmit: (data: GuestInsert | GuestUpdate) => Promise<void>;
+  /** Called when the user clicks an already-saved similar guest instead of creating a duplicate. */
+  onSelectExistingGuest?: (guest: Guest) => void;
+  /** Label style for the existing-guest button ('select' inside booking picker, 'open' on GuestsPage). */
+  existingGuestAction?: 'select' | 'open';
   loading?: boolean;
   onCancel?: () => void;
   /** Set true when rendered inside another <form> (e.g. BookingForm) to avoid nested <form> elements. */
@@ -23,11 +32,13 @@ export interface GuestFormProps {
 export const GuestForm: React.FC<GuestFormProps> = ({
   initialData,
   onSubmit,
+  onSelectExistingGuest,
+  existingGuestAction = 'select',
   loading = false,
   onCancel,
   embedded = false,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { showToast } = useToast();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -47,8 +58,85 @@ export const GuestForm: React.FC<GuestFormProps> = ({
 
   const [nameError, setNameError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [similarMatches, setSimilarMatches] = useState<SimilarGuestMatch<GuestListItem>[]>([]);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
+  const [pendingDuplicateMatches, setPendingDuplicateMatches] = useState<
+    SimilarGuestMatch<GuestListItem>[]
+  >([]);
 
   const isBusy = loading || isSubmitting;
+
+  // Live debounced search for saved guests with matching/similar name, phone, or ID
+  useEffect(() => {
+    const trimmedName = fullName.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedId = idNumber.trim();
+    if (trimmedName.length < 2 && trimmedPhone.length < 7 && trimmedId.length < 5) {
+      setSimilarMatches([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await findSimilarGuests({
+          fullName: trimmedName,
+          phone: trimmedPhone,
+          idNumber: trimmedId,
+          excludeGuestId: initialData?.id,
+        });
+        if (!cancelled) {
+          setSimilarMatches(matches);
+        }
+      } catch {
+        // Non-blocking live suggestion hint
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fullName, phone, idNumber, initialData?.id]);
+
+  const getMatchReasonLabel = (reason: GuestMatchReason): string => {
+    switch (reason) {
+      case 'exact_id':
+        return t('guest.matchExactId');
+      case 'exact_phone':
+        return t('guest.matchExactPhone');
+      case 'exact_name':
+        return t('guest.matchExactName');
+      case 'similar_name':
+        return t('guest.matchSimilarName');
+    }
+  };
+
+  const buildPayload = (): GuestInsert => {
+    const tags: string[] = [];
+    if (isVip) tags.push('vip');
+    if (isBlacklist) tags.push('blacklist');
+
+    return {
+      full_name: fullName.trim(),
+      phone: phone.trim() || null,
+      email: email.trim() || null,
+      nationality: nationality.trim() || null,
+      id_type: (idType as 'ktp' | 'passport' | 'sim' | 'other') || null,
+      id_number: idNumber.trim() || null,
+      tags,
+      notes: notes.trim() || null,
+    };
+  };
+
+  const persistGuest = async () => {
+    setIsSubmitting(true);
+    try {
+      await onSubmit(buildPayload());
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   const submitGuest = async () => {
     if (isBusy) return;
@@ -61,27 +149,27 @@ export const GuestForm: React.FC<GuestFormProps> = ({
     }
     setNameError(null);
 
-    const tags: string[] = [];
-    if (isVip) tags.push('vip');
-    if (isBlacklist) tags.push('blacklist');
-
-    const payload: GuestInsert = {
-      full_name: fullName.trim(),
-      phone: phone.trim() || null,
-      email: email.trim() || null,
-      nationality: nationality.trim() || null,
-      id_type: (idType as 'ktp' | 'passport' | 'sim' | 'other') || null,
-      id_number: idNumber.trim() || null,
-      tags,
-      notes: notes.trim() || null,
-    };
-
+    // Pre-submit duplicate check (fresh query when creating a new guest or updating identity)
     setIsSubmitting(true);
     try {
-      await onSubmit(payload);
-    } finally {
-      setIsSubmitting(false);
+      const freshMatches = await findSimilarGuests({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        idNumber: idNumber.trim(),
+        excludeGuestId: initialData?.id,
+      });
+      setSimilarMatches(freshMatches);
+      if (freshMatches.length > 0 && !initialData?.id) {
+        setPendingDuplicateMatches(freshMatches);
+        setDuplicateConfirmOpen(true);
+        setIsSubmitting(false);
+        return;
+      }
+    } catch {
+      // Do not block saving on transient search error
     }
+
+    await persistGuest();
   };
 
   const handleFormSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -178,6 +266,77 @@ export const GuestForm: React.FC<GuestFormProps> = ({
         </Field>
       </div>
 
+      {/* Live Similar Saved Guests Suggestions (prevents duplicate customer records) */}
+      {similarMatches.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5 text-start">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+            <span className="text-base shrink-0">👥</span>
+            <span>{t('guest.similarGuestsTitle', { count: similarMatches.length })}</span>
+          </div>
+          <p className="text-[11px] text-amber-900/90 leading-relaxed">
+            {t('guest.similarGuestsHint')}
+          </p>
+          <div className="space-y-2">
+            {similarMatches.map(({ guest, reason }) => {
+              const validStays = (guest.bookings || []).filter((b) => b.status !== 'cancelled');
+              const lastStay =
+                validStays.length > 0
+                  ? [...validStays].sort((a, b) => b.check_in.localeCompare(a.check_in))[0].check_in
+                  : null;
+              const isExact = reason !== 'similar_name';
+              return (
+                <div
+                  key={guest.id}
+                  className="bg-white rounded-lg border border-amber-200 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-navy">{guest.full_name}</span>
+                      <Badge variant={isExact ? 'danger' : 'warning'} className="text-[10px]">
+                        {getMatchReasonLabel(reason)}
+                      </Badge>
+                      {guest.tags?.includes('vip') && (
+                        <Badge variant="gold" className="text-[10px]">
+                          {t('guest.vip')}
+                        </Badge>
+                      )}
+                      {guest.tags?.includes('blacklist') && (
+                        <Badge variant="danger" className="text-[10px]">
+                          {t('guest.blacklist')}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-muted flex items-center gap-3 flex-wrap font-mono">
+                      {guest.phone && <span>📞 {guest.phone}</span>}
+                      {guest.id_number && <span>🪪 {guest.id_number}</span>}
+                      {validStays.length > 0 && (
+                        <span className="font-sans">
+                          {t('guest.staysCount')}: <strong>{validStays.length}</strong>
+                          {lastStay ? ` (${formatDateHuman(lastStay, lang)})` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {onSelectExistingGuest && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onSelectExistingGuest(guest)}
+                      className="text-xs font-bold shrink-0"
+                    >
+                      {existingGuestAction === 'open'
+                        ? `👁️ ${t('guest.openExistingGuest')}`
+                        : `✓ ${t('guest.useExistingGuest')}`}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Tags section */}
       <div>
         <label className="block text-sm font-medium text-ink mb-2">
@@ -230,6 +389,29 @@ export const GuestForm: React.FC<GuestFormProps> = ({
           {t('common.save')}
         </Button>
       </div>
+
+      <ConfirmDialog
+        isOpen={duplicateConfirmOpen}
+        onClose={() => setDuplicateConfirmOpen(false)}
+        onConfirm={async () => {
+          setDuplicateConfirmOpen(false);
+          await persistGuest();
+        }}
+        title={t('guest.duplicateGuestConfirmTitle')}
+        message={t('guest.duplicateGuestConfirmMsg', {
+          details: pendingDuplicateMatches
+            .map(
+              ({ guest, reason }) =>
+                `• ${guest.full_name} (${getMatchReasonLabel(reason)})${
+                  guest.phone ? ` | ${guest.phone}` : ''
+                }${guest.id_number ? ` | ${guest.id_number}` : ''}`
+            )
+            .join('\n'),
+        })}
+        confirmLabel={t('guest.createSeparateAnyway')}
+        variant="danger"
+        loading={isBusy}
+      />
     </>
   );
 

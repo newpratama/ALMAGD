@@ -196,6 +196,11 @@ export const GuestsPage: React.FC = () => {
       >
         <GuestForm
           onSubmit={handleCreateSubmit}
+          onSelectExistingGuest={(existing) => {
+            setIsCreateModalOpen(false);
+            navigate(`/guests/${existing.id}`);
+          }}
+          existingGuestAction="open"
           loading={createGuestMutation.isPending}
           onCancel={() => setIsCreateModalOpen(false)}
         />

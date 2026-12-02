@@ -1,6 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { broadcastDataChange } from '../lib/broadcast';
+import {
+  extractGuestSearchTokens,
+  normalizeGuestPhone,
+  rankSimilarGuests,
+  type SimilarGuestMatch,
+} from '../lib/guestSimilarity';
 import type { Database } from '../lib/database.types';
 
 export type Guest = Database['public']['Tables']['guests']['Row'];
@@ -31,16 +37,92 @@ export async function searchGuests(q: string): Promise<GuestListItem[]> {
     return (data as unknown as GuestListItem[]) || [];
   }
 
-  const pattern = `%${cleaned}%`;
+  const tokens = extractGuestSearchTokens(cleaned);
+  const orClauses: string[] = [
+    `full_name.ilike.%${cleaned}%`,
+    `phone.ilike.%${cleaned}%`,
+    `id_number.ilike.%${cleaned}%`,
+  ];
+  for (const tok of tokens) {
+    if (tok !== cleaned) {
+      orClauses.push(`full_name.ilike.%${tok}%`);
+    }
+  }
+  const phoneDigits = normalizeGuestPhone(cleaned);
+  if (phoneDigits.length >= 6) {
+    orClauses.push(`phone.ilike.%${phoneDigits.slice(-8)}%`);
+  }
+
   const { data, error } = await supabase
     .from('guests')
     .select('*, bookings(id, check_in, status)')
-    .or(`full_name.ilike.${pattern},phone.ilike.${pattern},id_number.ilike.${pattern}`)
+    .or(orClauses.join(','))
     .order('created_at', { ascending: false })
-    .limit(20);
+    .limit(30);
 
   if (error) throw error;
-  return (data as unknown as GuestListItem[]) || [];
+  const rows = (data as unknown as GuestListItem[]) || [];
+
+  // Rank exact/closest matches to the top while preserving all returned candidates
+  const ranked = rankSimilarGuests(
+    { fullName: cleaned, phone: cleaned, idNumber: cleaned },
+    rows,
+    30
+  );
+  const rankedIds = new Set(ranked.map((r) => r.guest.id));
+  return [...ranked.map((r) => r.guest), ...rows.filter((r) => !rankedIds.has(r.id))].slice(0, 20);
+}
+
+export async function findSimilarGuests(params: {
+  fullName?: string | null;
+  phone?: string | null;
+  idNumber?: string | null;
+  excludeGuestId?: string;
+}): Promise<SimilarGuestMatch<GuestListItem>[]> {
+  if (!supabase) return [];
+
+  const orClauses: string[] = [];
+  const nameTokens = extractGuestSearchTokens(params.fullName || '');
+  for (const tok of nameTokens) {
+    orClauses.push(`full_name.ilike.%${tok}%`);
+  }
+
+  const phoneDigits = normalizeGuestPhone(params.phone);
+  if (phoneDigits.length >= 7) {
+    orClauses.push(`phone.ilike.%${phoneDigits.slice(-8)}%`);
+  }
+
+  const cleanedId = sanitizeSearchQuery(params.idNumber || '');
+  if (cleanedId.length >= 5) {
+    orClauses.push(`id_number.ilike.%${cleanedId}%`);
+  }
+
+  if (orClauses.length === 0) return [];
+
+  let query = supabase
+    .from('guests')
+    .select('*, bookings(id, check_in, status)')
+    .or(orClauses.join(','))
+    .order('created_at', { ascending: false })
+    .limit(40);
+
+  if (params.excludeGuestId) {
+    query = query.neq('id', params.excludeGuestId);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) return [];
+
+  return rankSimilarGuests(
+    {
+      fullName: params.fullName,
+      phone: params.phone,
+      idNumber: params.idNumber,
+      excludeGuestId: params.excludeGuestId,
+    },
+    data as unknown as GuestListItem[],
+    5
+  );
 }
 
 export async function fetchGuest(id: string): Promise<Guest> {

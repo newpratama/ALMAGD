@@ -138,7 +138,15 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
           </h4>
           <GuestForm
             embedded
+            initialData={searchInput.trim() ? { full_name: searchInput.trim() } : undefined}
             onSubmit={handleCreateSubmit}
+            onSelectExistingGuest={(existing) => {
+              setRecentGuest(existing);
+              onSelectGuest(existing);
+              setIsCreatingNew(false);
+              setSearchInput('');
+            }}
+            existingGuestAction="select"
             loading={createGuestMutation.isPending}
             onCancel={() => setIsCreatingNew(false)}
           />
