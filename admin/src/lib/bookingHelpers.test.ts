@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allocateMultiUnitAmounts,
   buildBookingFinalNotes,
   calculateOverpaymentExcess,
   doesGuestNameLookDuplicate,
   getInitialBookingPricingState,
+  hasUnitHierarchyConflict,
   isEligibleForAutoCheckout,
   isOtaCommissionableSource,
   validateBookingAmounts,
@@ -313,5 +315,26 @@ describe('bookingHelpers error-prevention utilities', () => {
     ).toEqual({
       suspiciousLowTotal: false,
     });
+  });
+
+  it('allocates multi-unit totals & payments with exact integer sums and detects villa/room conflicts', () => {
+    // Even 2-room Tiket.com split (600,400 -> 300,200 + 300,200)
+    expect(allocateMultiUnitAmounts(2, 600400, 600400)).toEqual({
+      unitTotals: [300200, 300200],
+      unitPayments: [300200, 300200],
+    });
+
+    // Odd 3-unit split with partial deposit (sum matches exact rupiah)
+    const split3 = allocateMultiUnitAmounts(3, 1000000, 500000);
+    expect(split3.unitTotals).toEqual([333334, 333333, 333333]);
+    expect(split3.unitTotals.reduce((a, b) => a + b, 0)).toBe(1000000);
+    expect(split3.unitPayments).toEqual([166667, 166667, 166666]);
+    expect(split3.unitPayments.reduce((a, b) => a + b, 0)).toBe(500000);
+
+    // Hierarchy conflict checks
+    expect(hasUnitHierarchyConflict({ id: 1, parent_id: null }, { id: 2, parent_id: 1 })).toBe(true);
+    expect(hasUnitHierarchyConflict({ id: 2, parent_id: 1 }, { id: 1, parent_id: null })).toBe(true);
+    expect(hasUnitHierarchyConflict({ id: 2, parent_id: 1 }, { id: 3, parent_id: 1 })).toBe(false);
+    expect(hasUnitHierarchyConflict({ id: 1, parent_id: null }, { id: 10, parent_id: null })).toBe(false);
   });
 });

@@ -16,6 +16,7 @@ import type {
 import type { Unit } from '../../api/units';
 import { todayISO, addDaysISO, nightsBetween, formatDateHuman } from '../../lib/dates';
 import {
+  allocateMultiUnitAmounts,
   buildBookingFinalNotes,
   getInitialBookingPricingState,
   isOtaCommissionableSource,
@@ -47,16 +48,28 @@ export interface BookingFormProps {
   initialBooking?: Booking;
   preselectedUnitId?: number | null;
   preselectedFrom?: string | null;
+  preselectedTo?: string | null;
   preselectedGuestId?: string | null;
+  preselectedSource?: string | null;
+  preselectedOtaRef?: string | null;
   onSuccess: (bookingId: string) => void;
   onCancel?: () => void;
+}
+
+interface ExtraUnitSlot {
+  key: string;
+  unitId: number | null;
+  unit: Unit | null;
 }
 
 export const BookingForm: React.FC<BookingFormProps> = ({
   initialBooking,
   preselectedUnitId,
   preselectedFrom,
+  preselectedTo,
   preselectedGuestId,
+  preselectedSource,
+  preselectedOtaRef,
   onSuccess,
   onCancel,
 }) => {
@@ -83,27 +96,41 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     initialBooking?.check_in || preselectedFrom || todayISO()
   );
   const [checkOut, setCheckOut] = useState<string>(
-    initialBooking?.check_out || addDaysISO(preselectedFrom || todayISO(), 1)
+    initialBooking?.check_out ||
+      (preselectedTo && preselectedTo > (preselectedFrom || todayISO())
+        ? preselectedTo
+        : addDaysISO(preselectedFrom || todayISO(), 1))
   );
   const [adults, setAdults] = useState<number>(initialBooking?.adults ?? 1);
   const [children, setChildren] = useState<number>(initialBooking?.children ?? 0);
   const [unitId, setUnitId] = useState<number | null>(
     initialBooking?.unit_id || preselectedUnitId || null
   );
+  const [primaryUnit, setPrimaryUnit] = useState<Unit | null>(null);
+  const [extraUnits, setExtraUnits] = useState<ExtraUnitSlot[]>([]);
 
   // Price mode: 'per_night' or 'total'
   const [initialPricing] = useState(() => getInitialBookingPricingState(initialBooking));
   const [priceMode, setPriceMode] = useState<'per_night' | 'total'>('total');
   const [pricePerNight, setPricePerNight] = useState<number>(initialPricing.pricePerNight);
-  const [sourceCode, setSourceCode] = useState<string>(initialBooking?.source_code || 'walk_in');
+  const [sourceCode, setSourceCode] = useState<string>(
+    initialBooking?.source_code || preselectedSource || 'walk_in'
+  );
   const isOtaCommissionable = isOtaCommissionableSource(sourceCode);
   const [commissionableInput, setCommissionableInput] = useState<number>(
     initialPricing.commissionableInput
   );
   const [totalAmount, setTotalAmount] = useState<number>(initialPricing.totalAmount);
 
-  const [otaReference, setOtaReference] = useState<string>(initialBooking?.ota_reference || '');
-  const [dueDate, setDueDate] = useState<string>(initialBooking?.due_date || todayISO());
+  const [otaReference, setOtaReference] = useState<string>(
+    initialBooking?.ota_reference || preselectedOtaRef || ''
+  );
+  const [dueDate, setDueDate] = useState<string>(
+    initialBooking?.due_date ||
+      (preselectedSource && isOtaSource(preselectedSource)
+        ? preselectedFrom || todayISO()
+        : todayISO())
+  );
   const [notes, setNotes] = useState<string>(initialBooking?.notes || '');
 
   // First payment
@@ -113,9 +140,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     initialBooking ? Number(initialBooking.total_amount) : 1000000
   );
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'app' | 'other'>(
-    isOtaSource(initialBooking?.source_code) ? 'app' : 'cash'
+    isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : 'cash'
   );
-  const [paymentRef, setPaymentRef] = useState<string>(initialBooking?.ota_reference || '');
+  const [paymentRef, setPaymentRef] = useState<string>(
+    initialBooking?.ota_reference || preselectedOtaRef || ''
+  );
   const [lowTotalConfirmOpen, setLowTotalConfirmOpen] = useState(false);
 
   const formRef = useRef<HTMLFormElement>(null);
@@ -200,10 +229,17 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       ? nightsBetween(checkIn, checkOut)
       : 0;
 
-  // Sync total when price per night or nights change in 'per_night' mode
+  const totalUnitSlots = isEdit ? 1 : 1 + extraUnits.length;
+  const multiUnitAllocation = allocateMultiUnitAmounts(
+    totalUnitSlots,
+    totalAmount,
+    hasFirstPayment ? effectivePaymentAmount : 0
+  );
+
+  // Sync total when price per night, nights, or unit count change in 'per_night' mode
   useEffect(() => {
     if (priceMode !== 'per_night') return;
-    const calculated = pricePerNight * Math.max(1, nights);
+    const calculated = pricePerNight * Math.max(1, nights) * totalUnitSlots;
     if (isOtaCommissionable) {
       setCommissionableInput(calculated);
       const calc = calcOtaNetPayout(calculated);
@@ -222,6 +258,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     priceMode,
     pricePerNight,
     nights,
+    totalUnitSlots,
     isEdit,
     hasFirstPayment,
     isOtaCommissionable,
@@ -242,8 +279,9 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
   const handleUnitSelect = (id: number | null, unit: Unit | null) => {
     setUnitId(id);
+    setPrimaryUnit(unit);
     setErrors((prev) => ({ ...prev, unitId: '' }));
-    if (unit?.default_rate && !isEdit) {
+    if (unit?.default_rate && !isEdit && extraUnits.length === 0) {
       const rate = Number(unit.default_rate);
       setPricePerNight(rate);
       const calculated = rate * Math.max(1, nights);
@@ -257,6 +295,29 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         setPaymentAmount(calculated);
       }
     }
+  };
+
+  const handleAddExtraUnit = () => {
+    setExtraUnits((prev) => [
+      ...prev,
+      { key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, unitId: null, unit: null },
+    ]);
+  };
+
+  const handleExtraUnitSelect = (key: string, id: number | null, unit: Unit | null) => {
+    setExtraUnits((prev) =>
+      prev.map((slot) => (slot.key === key ? { ...slot, unitId: id, unit } : slot))
+    );
+    setErrors((prev) => ({ ...prev, [`extraUnit_${key}`]: '' }));
+  };
+
+  const handleRemoveExtraUnit = (key: string) => {
+    setExtraUnits((prev) => prev.filter((slot) => slot.key !== key));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[`extraUnit_${key}`];
+      return next;
+    });
   };
 
   const handleSourceChange = (val: string) => {
@@ -352,43 +413,91 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         showToast('success', t('booking.bookingSaved'));
         onSuccess(updated.id);
       } else {
-        const insertPayload: BookingInsert = {
-          guest_id: guestId,
-          unit_id: unitId!,
-          check_in: checkIn,
-          check_out: checkOut,
-          adults,
-          children,
-          source_code: sourceCode,
-          ota_reference: sourceCode !== 'walk_in' ? otaReference.trim() || null : null,
-          total_amount: totalAmount,
-          due_date: dueDate || null,
-          notes: finalNotes,
-          status: 'confirmed',
-        };
+        const selectedUnitIds: number[] = [
+          unitId!,
+          ...extraUnits
+            .map((s) => s.unitId)
+            .filter((uid): uid is number => Boolean(uid)),
+        ];
 
-        const firstPaymentPayload =
-          hasFirstPayment && effectivePaymentAmount > 0
-            ? {
-                amount: effectivePaymentAmount,
-                method: effectivePaymentMethod,
-                paid_on: checkIn,
-                reference:
-                  paymentRef.trim() ||
-                  (isOta && otaReference.trim() ? otaReference.trim() : undefined),
-              }
-            : undefined;
+        const { unitTotals, unitPayments } = allocateMultiUnitAmounts(
+          selectedUnitIds.length,
+          totalAmount,
+          hasFirstPayment ? effectivePaymentAmount : 0
+        );
 
-        const result = await createBookingMutation.mutateAsync({
-          input: insertPayload,
-          firstPayment: firstPaymentPayload,
-        });
+        const createdBookings: Booking[] = [];
+        let anyPaymentError: Error | undefined;
 
-        showToast('success', t('booking.bookingSaved'));
-        if (result.paymentError) {
-          showToast('error', t(friendlyError(result.paymentError)));
+        for (let idx = 0; idx < selectedUnitIds.length; idx++) {
+          const targetUnitId = selectedUnitIds[idx];
+          const unitTotal = unitTotals[idx];
+          const unitPay = unitPayments[idx];
+          const multiTag =
+            selectedUnitIds.length > 1
+              ? t('booking.multiUnitNoteTag', {
+                  index: idx + 1,
+                  total: selectedUnitIds.length,
+                })
+              : null;
+          const unitNotes = multiTag
+            ? finalNotes
+              ? `${finalNotes}\n${multiTag}`
+              : multiTag
+            : finalNotes;
+
+          const insertPayload: BookingInsert = {
+            guest_id: guestId,
+            unit_id: targetUnitId,
+            check_in: checkIn,
+            check_out: checkOut,
+            adults,
+            children,
+            source_code: sourceCode,
+            ota_reference: sourceCode !== 'walk_in' ? otaReference.trim() || null : null,
+            total_amount: unitTotal,
+            due_date: dueDate || null,
+            notes: unitNotes,
+            status: 'confirmed',
+          };
+
+          const firstPaymentPayload =
+            hasFirstPayment && unitPay > 0
+              ? {
+                  amount: unitPay,
+                  method: effectivePaymentMethod,
+                  paid_on: checkIn,
+                  reference:
+                    paymentRef.trim() ||
+                    (isOta && otaReference.trim() ? otaReference.trim() : undefined),
+                }
+              : undefined;
+
+          const result = await createBookingMutation.mutateAsync({
+            input: insertPayload,
+            firstPayment: firstPaymentPayload,
+          });
+          createdBookings.push(result.booking);
+          if (result.paymentError) {
+            anyPaymentError = result.paymentError;
+          }
         }
-        onSuccess(result.booking.id);
+
+        if (createdBookings.length > 1) {
+          showToast(
+            'success',
+            t('booking.multiUnitCreatedSuccess', {
+              count: createdBookings.length,
+              codes: createdBookings.map((b) => b.code).join(', '),
+            })
+          );
+        } else {
+          showToast('success', t('booking.bookingSaved'));
+        }
+        if (anyPaymentError) {
+          showToast('error', t(friendlyError(anyPaymentError)));
+        }
+        onSuccess(createdBookings[0].id);
       }
     } catch (err: unknown) {
       const errObj = err as { code?: string; message?: string };
@@ -506,6 +615,18 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       missingFields.push(t('booking.otaReference'));
     }
 
+    // Validate extra unit slots in multi-unit mode
+    if (!isEdit) {
+      for (const slot of extraUnits) {
+        if (!slot.unitId) {
+          fieldErrors[`extraUnit_${slot.key}`] = t('booking.unitRequired');
+          if (!missingFields.includes(t('booking.unit'))) {
+            missingFields.push(t('booking.unit'));
+          }
+        }
+      }
+    }
+
     // Strict Total vs First Payment guardrail validation
     if (amountValidation.totalErrorKey) {
       fieldErrors.totalAmount = t(amountValidation.totalErrorKey);
@@ -615,20 +736,96 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         )}
       </Card>
 
-      {/* 3. Unit Section */}
+      {/* 3. Unit Section (supports Single & Multi-Unit bookings for 2+ rooms/villas) */}
       <Card>
-        <h3 className="text-base font-bold text-navy mb-4">
-          3. {t('booking.unit')}
-        </h3>
-        <UnitPicker
-          checkIn={checkIn}
-          checkOut={checkOut}
-          selectedUnitId={unitId}
-          onSelectUnit={handleUnitSelect}
-          preselectedUnitId={preselectedUnitId}
-          excludeBookingId={initialBooking?.id}
-          error={errors.unitId}
-        />
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+          <h3 className="text-base font-bold text-navy">
+            3. {t('booking.unit')}
+            {!isEdit && totalUnitSlots > 1 && (
+              <span className="ms-2 text-xs px-2.5 py-0.5 rounded-full bg-navy text-white font-mono">
+                ×{totalUnitSlots}
+              </span>
+            )}
+          </h3>
+          {!isEdit && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleAddExtraUnit}
+              className="text-xs font-bold"
+            >
+              + {t('booking.addAnotherUnitBtn')}
+            </Button>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          <UnitPicker
+            checkIn={checkIn}
+            checkOut={checkOut}
+            selectedUnitId={unitId}
+            onSelectUnit={handleUnitSelect}
+            preselectedUnitId={preselectedUnitId}
+            excludeBookingId={initialBooking?.id}
+            excludeUnitIds={extraUnits
+              .map((s) => s.unitId)
+              .filter((uid): uid is number => Boolean(uid))}
+            labelOverride={
+              !isEdit && extraUnits.length > 0
+                ? t('booking.unitSlotLabel', { index: 1 })
+                : undefined
+            }
+            error={errors.unitId}
+          />
+
+          {!isEdit &&
+            extraUnits.map((slot, idx) => {
+              const otherSelectedIds = [
+                unitId,
+                ...extraUnits.filter((s) => s.key !== slot.key).map((s) => s.unitId),
+              ].filter((uid): uid is number => Boolean(uid));
+
+              return (
+                <div
+                  key={slot.key}
+                  className="p-3.5 rounded-xl bg-stone/30 border border-line space-y-2 relative"
+                >
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExtraUnit(slot.key)}
+                      className="text-xs font-bold text-danger hover:underline px-2 py-0.5 rounded"
+                    >
+                      ✕ {t('booking.removeUnitSlot')}
+                    </button>
+                  </div>
+                  <UnitPicker
+                    checkIn={checkIn}
+                    checkOut={checkOut}
+                    selectedUnitId={slot.unitId}
+                    onSelectUnit={(id, u) => handleExtraUnitSelect(slot.key, id, u)}
+                    excludeUnitIds={otherSelectedIds}
+                    labelOverride={t('booking.unitSlotLabel', { index: idx + 2 })}
+                    hideHeaderCount
+                    error={errors[`extraUnit_${slot.key}`]}
+                  />
+                </div>
+              );
+            })}
+
+          {!isEdit && extraUnits.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-950 space-y-1">
+              <div className="font-bold text-navy flex items-center gap-1.5">
+                <span>🏘️</span>
+                <span>{t('booking.multiUnitBannerTitle', { count: totalUnitSlots })}</span>
+              </div>
+              <p className="text-[11px] text-blue-900/90 leading-relaxed">
+                {t('booking.multiUnitBannerHint')}
+              </p>
+            </div>
+          )}
+        </div>
       </Card>
 
       {/* 4. Price & Details Section */}
@@ -842,6 +1039,31 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   amount: formatIDRWithCommas(totalAmount),
                 })}
               </span>
+            </div>
+          )}
+
+          {/* Multi-unit per-unit allocation preview */}
+          {!isEdit && totalUnitSlots > 1 && totalAmount > 0 && (
+            <div className="p-3 rounded-xl bg-stone/30 border border-line text-xs space-y-1.5">
+              <div className="font-bold text-navy">{t('booking.multiUnitDistributionTitle')}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {multiUnitAllocation.unitTotals.map((amt, idx) => {
+                  const slotUnit = idx === 0 ? primaryUnit : extraUnits[idx - 1]?.unit;
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-line/70"
+                    >
+                      <span className="font-semibold text-ink truncate">
+                        {slotUnit?.name || t('booking.unitSlotLabel', { index: idx + 1 })}
+                      </span>
+                      <span className="font-mono font-bold text-navy shrink-0">
+                        {formatIDRWithCommas(amt)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

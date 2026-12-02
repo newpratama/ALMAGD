@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractGuestSearchTokens,
+  findDuplicateGuestGroups,
   normalizeGuestName,
   normalizeGuestPhone,
   rankSimilarGuests,
@@ -70,5 +71,23 @@ describe('guestSimilarity engine', () => {
       savedGuests
     );
     expect(selfExcluded).toHaveLength(0);
+  });
+
+  it('groups exact duplicate guests and recommends keeping the richest record', () => {
+    const groups = findDuplicateGuestGroups([
+      { id: 'empty-1', full_name: 'saepudin sae', phone: null, id_number: null, bookings: [] },
+      {
+        id: 'rich-1',
+        full_name: 'Saepudin Sae',
+        phone: '081317945464',
+        id_number: '36031127117871',
+        bookings: [{ id: 'b1', check_in: '2026-11-07', status: 'checked_out' }],
+      },
+      { id: 'unique-1', full_name: 'Wildan Rizky', phone: '085612345678', id_number: null, bookings: [] },
+    ]);
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].recommendedPrimaryId).toBe('rich-1');
+    expect(groups[0].guests.map((g) => g.id)).toEqual(['rich-1', 'empty-1']);
   });
 });

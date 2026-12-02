@@ -180,6 +180,90 @@ export async function deleteGuest(id: string): Promise<void> {
   if (error) throw error;
 }
 
+export async function fetchAllGuestsForDuplicateScan(): Promise<GuestListItem[]> {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase
+    .from('guests')
+    .select('*, bookings(id, check_in, status)')
+    .order('created_at', { ascending: false })
+    .limit(1000);
+
+  if (error) throw error;
+  return (data as unknown as GuestListItem[]) || [];
+}
+
+/**
+ * Safely merges duplicate guest rows into a single primary guest:
+ * 1. Preserves any non-empty phone/email/nationality/id_number/id_photo_path/tags/notes on primary
+ * 2. Reassigns all bookings from duplicateIds -> primaryId
+ * 3. Deletes duplicate guest rows
+ */
+export async function mergeDuplicateGuests(params: {
+  primaryGuest: Guest;
+  duplicates: Guest[];
+}): Promise<{ movedBookings: number; deletedCount: number }> {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { primaryGuest, duplicates } = params;
+  const dupIds = duplicates.map((d) => d.id).filter((id) => id !== primaryGuest.id);
+  if (dupIds.length === 0) return { movedBookings: 0, deletedCount: 0 };
+
+  const mergedTags = Array.from(
+    new Set([
+      ...(primaryGuest.tags || []),
+      ...duplicates.flatMap((d) => d.tags || []),
+    ])
+  );
+  const mergedNotes = [primaryGuest.notes, ...duplicates.map((d) => d.notes)]
+    .map((n) => (n || '').trim())
+    .filter(Boolean);
+  const uniqueNotes = Array.from(new Set(mergedNotes)).join('\n');
+
+  const updates: GuestUpdate = {
+    phone: primaryGuest.phone || duplicates.find((d) => d.phone)?.phone || null,
+    email: primaryGuest.email || duplicates.find((d) => d.email)?.email || null,
+    nationality:
+      primaryGuest.nationality || duplicates.find((d) => d.nationality)?.nationality || null,
+    id_type: primaryGuest.id_type || duplicates.find((d) => d.id_type)?.id_type || null,
+    id_number: primaryGuest.id_number || duplicates.find((d) => d.id_number)?.id_number || null,
+    id_photo_path:
+      primaryGuest.id_photo_path || duplicates.find((d) => d.id_photo_path)?.id_photo_path || null,
+    tags: mergedTags,
+    notes: uniqueNotes || null,
+  };
+
+  await updateGuest(primaryGuest.id, updates);
+
+  const { data: movedRows, error: moveErr } = await supabase
+    .from('bookings')
+    .update({ guest_id: primaryGuest.id })
+    .in('guest_id', dupIds)
+    .select('id');
+
+  if (moveErr) throw moveErr;
+
+  const { error: delErr } = await supabase.from('guests').delete().in('id', dupIds);
+  if (delErr) throw delErr;
+
+  return {
+    movedBookings: movedRows?.length || 0,
+    deletedCount: dupIds.length,
+  };
+}
+
+export function useMergeDuplicateGuests() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: mergeDuplicateGuests,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['guests'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      broadcastDataChange('guests');
+    },
+  });
+}
+
 export async function uploadGuestIdPhoto(guestId: string, file: File): Promise<string> {
   if (!supabase) throw new Error('Supabase not configured');
   const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';

@@ -11,11 +11,17 @@ export const NewBookingPage: React.FC = () => {
 
   const unitParam = searchParams.get('unit');
   const fromParam = searchParams.get('from');
+  const toParam = searchParams.get('to');
   const guestParam = searchParams.get('guest');
+  const sourceParam = searchParams.get('source');
+  const otaRefParam = searchParams.get('otaRef');
 
   const preselectedUnitId = unitParam ? parseInt(unitParam, 10) || null : null;
   const preselectedFrom = fromParam || null;
+  const preselectedTo = toParam || null;
   const preselectedGuestId = guestParam || null;
+  const preselectedSource = sourceParam || null;
+  const preselectedOtaRef = otaRefParam || null;
 
   const handleBack = () => {
     if (preselectedGuestId) {
@@ -39,7 +45,10 @@ export const NewBookingPage: React.FC = () => {
       <BookingForm
         preselectedUnitId={preselectedUnitId}
         preselectedFrom={preselectedFrom}
+        preselectedTo={preselectedTo}
         preselectedGuestId={preselectedGuestId}
+        preselectedSource={preselectedSource}
+        preselectedOtaRef={preselectedOtaRef}
         onSuccess={(id) => navigate(`/bookings/${id}`)}
         onCancel={handleBack}
       />

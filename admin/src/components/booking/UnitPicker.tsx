@@ -5,6 +5,7 @@ import type { Unit } from '../../api/units';
 import { Select } from '../ui/Select';
 import { Spinner } from '../ui/Spinner';
 import { formatIDRWithCommas } from '../../lib/money';
+import { hasUnitHierarchyConflict } from '../../lib/bookingHelpers';
 
 export interface UnitPickerProps {
   checkIn: string;
@@ -13,6 +14,10 @@ export interface UnitPickerProps {
   onSelectUnit: (unitId: number | null, unit: Unit | null) => void;
   preselectedUnitId?: number | null;
   excludeBookingId?: string;
+  /** Unit IDs already chosen in other rows of a multi-unit booking (excludes them + parent/child conflicts). */
+  excludeUnitIds?: number[];
+  labelOverride?: string;
+  hideHeaderCount?: boolean;
   error?: string;
 }
 
@@ -23,6 +28,9 @@ export const UnitPicker: React.FC<UnitPickerProps> = ({
   onSelectUnit,
   preselectedUnitId,
   excludeBookingId,
+  excludeUnitIds = [],
+  labelOverride,
+  hideHeaderCount = false,
   error,
 }) => {
   const { t } = useI18n();
@@ -30,7 +38,7 @@ export const UnitPicker: React.FC<UnitPickerProps> = ({
   const isDatesValid = Boolean(checkIn && checkOut && checkOut > checkIn);
 
   const {
-    data: availableUnits = [],
+    data: rawAvailableUnits = [],
     isLoading,
     refetch,
   } = useAvailableUnits(
@@ -40,6 +48,19 @@ export const UnitPicker: React.FC<UnitPickerProps> = ({
   );
 
   const { data: allUnits = [] } = useUnits();
+
+  // Filter out units already selected in other multi-unit slots (plus their parent villa / child rooms)
+  const availableUnits = useMemo(() => {
+    if (!excludeUnitIds || excludeUnitIds.length === 0) return rawAvailableUnits;
+    const excludedUnitObjs = allUnits.filter((u) => excludeUnitIds.includes(u.id));
+    if (excludedUnitObjs.length === 0) {
+      return rawAvailableUnits.filter((u) => !excludeUnitIds.includes(u.id));
+    }
+    return rawAvailableUnits.filter(
+      (candidate) =>
+        !excludedUnitObjs.some((ex) => hasUnitHierarchyConflict(candidate, ex))
+    );
+  }, [rawAvailableUnits, excludeUnitIds, allUnits]);
 
   // Check if preselected unit from URL is unavailable
   const isPreselectedTaken =
@@ -101,9 +122,9 @@ export const UnitPicker: React.FC<UnitPickerProps> = ({
     <div className="space-y-2" data-invalid={error ? 'true' : undefined}>
       <div className="flex items-center justify-between">
         <label className="block text-sm font-semibold text-ink">
-          {t('booking.unit')} <span className="text-danger">*</span>
+          {labelOverride || t('booking.unit')} <span className="text-danger">*</span>
         </label>
-        {isDatesValid && !isLoading && (
+        {!hideHeaderCount && isDatesValid && !isLoading && (
           <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-success/15 text-success">
             {availableUnits.length} {t('unitStatus.available')}
           </span>

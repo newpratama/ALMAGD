@@ -1,8 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n/I18nProvider';
-import { useGuests, useCreateGuest } from '../api/guests';
+import {
+  useGuests,
+  useCreateGuest,
+  fetchAllGuestsForDuplicateScan,
+  useMergeDuplicateGuests,
+} from '../api/guests';
 import type { GuestListItem, GuestInsert, GuestUpdate } from '../api/guests';
+import {
+  findDuplicateGuestGroups,
+  type DuplicateGuestGroup,
+} from '../lib/guestSimilarity';
 import { formatDateHuman } from '../lib/dates';
 import { formatNationalityDisplay } from '../lib/nationalities';
 import { Button } from '../components/ui/Button';
@@ -18,13 +28,19 @@ import { useToast } from '../components/ui/Toast';
 import { friendlyError } from '../lib/errors';
 
 export const GuestsPage: React.FC = () => {
+  const { role } = useAuth();
   const { t, lang } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const isManager = role === 'manager';
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
+  const [isScanningDuplicates, setIsScanningDuplicates] = useState(false);
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGuestGroup<GuestListItem>[]>([]);
+  const [selectedPrimaryByGroup, setSelectedPrimaryByGroup] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -35,6 +51,49 @@ export const GuestsPage: React.FC = () => {
 
   const { data: guests, isLoading, error } = useGuests(debouncedSearch);
   const createGuestMutation = useCreateGuest();
+  const mergeDuplicatesMutation = useMergeDuplicateGuests();
+
+  const scanDuplicates = async () => {
+    setIsScanningDuplicates(true);
+    try {
+      const allGuests = await fetchAllGuestsForDuplicateScan();
+      const groups = findDuplicateGuestGroups(allGuests);
+      setDuplicateGroups(groups);
+      const defaults: Record<string, string> = {};
+      for (const grp of groups) {
+        defaults[grp.key] = grp.recommendedPrimaryId;
+      }
+      setSelectedPrimaryByGroup(defaults);
+    } catch (err) {
+      showToast('error', t(friendlyError(err)));
+    } finally {
+      setIsScanningDuplicates(false);
+    }
+  };
+
+  const handleOpenMergeModal = () => {
+    setIsMergeModalOpen(true);
+    void scanDuplicates();
+  };
+
+  const handleMergeGroup = async (group: DuplicateGuestGroup<GuestListItem>) => {
+    const primaryId = selectedPrimaryByGroup[group.key] || group.recommendedPrimaryId;
+    const primaryGuest = group.guests.find((g) => g.id === primaryId) || group.guests[0];
+    const duplicates = group.guests.filter((g) => g.id !== primaryGuest.id);
+    try {
+      const res = await mergeDuplicatesMutation.mutateAsync({ primaryGuest, duplicates });
+      showToast(
+        'success',
+        t('guest.mergeSuccess', {
+          deleted: res.deletedCount,
+          moved: res.movedBookings,
+        })
+      );
+      await scanDuplicates();
+    } catch (err) {
+      showToast('error', t(friendlyError(err)));
+    }
+  };
 
   const handleCreateSubmit = async (data: GuestInsert | GuestUpdate) => {
     try {
@@ -81,6 +140,11 @@ export const GuestsPage: React.FC = () => {
           <p className="text-sm text-muted mt-1">{t('nav.guests')}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {isManager && (
+            <Button variant="secondary" onClick={handleOpenMergeModal}>
+              👥 {t('guest.mergeDuplicatesBtn')}
+            </Button>
+          )}
           <Button
             variant="secondary"
             onClick={() => window.print()}
@@ -204,6 +268,108 @@ export const GuestsPage: React.FC = () => {
           loading={createGuestMutation.isPending}
           onCancel={() => setIsCreateModalOpen(false)}
         />
+      </Modal>
+
+      {/* Merge Duplicate Guests Modal (Manager) */}
+      <Modal
+        isOpen={isMergeModalOpen}
+        onClose={() => setIsMergeModalOpen(false)}
+        title={t('guest.mergeDuplicatesTitle')}
+        maxWidth="2xl"
+      >
+        <div className="space-y-4 text-start">
+          <p className="text-xs text-muted leading-relaxed">
+            {t('guest.mergeDuplicatesSubtitle')}
+          </p>
+
+          {isScanningDuplicates ? (
+            <div className="py-10 flex justify-center">
+              <Spinner size="md" />
+            </div>
+          ) : duplicateGroups.length === 0 ? (
+            <div className="p-6 rounded-xl bg-emerald-50 border border-emerald-200 text-center text-sm font-semibold text-emerald-800">
+              ✅ {t('guest.mergeDuplicatesNone')}
+            </div>
+          ) : (
+            <div className="space-y-3 max-h-[60vh] overflow-y-auto pe-1">
+              {duplicateGroups.map((group) => {
+                const chosenPrimaryId =
+                  selectedPrimaryByGroup[group.key] || group.recommendedPrimaryId;
+                const reasonLabel =
+                  group.reason === 'exact_id'
+                    ? t('guest.matchExactId')
+                    : group.reason === 'exact_phone'
+                    ? t('guest.matchExactPhone')
+                    : t('guest.matchExactName');
+                return (
+                  <div
+                    key={group.key}
+                    className="p-3.5 rounded-xl border border-amber-300 bg-amber-50/40 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <Badge variant="warning">{reasonLabel}</Badge>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        loading={mergeDuplicatesMutation.isPending}
+                        onClick={() => void handleMergeGroup(group)}
+                      >
+                        🔗 {t('guest.mergeGroupBtn')}
+                      </Button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {group.guests.map((g) => {
+                        const stays = (g.bookings || []).filter((b) => b.status !== 'cancelled').length;
+                        const isSelected = chosenPrimaryId === g.id;
+                        return (
+                          <label
+                            key={g.id}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-all ${
+                              isSelected
+                                ? 'bg-emerald-50 border-emerald-400'
+                                : 'bg-white border-line hover:bg-stone/30'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`primary-${group.key}`}
+                              checked={isSelected}
+                              onChange={() =>
+                                setSelectedPrimaryByGroup((prev) => ({
+                                  ...prev,
+                                  [group.key]: g.id,
+                                }))
+                              }
+                              className="mt-1 text-navy"
+                            />
+                            <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-navy">{g.full_name}</span>
+                                {isSelected && (
+                                  <Badge variant="success" className="text-[10px]">
+                                    {t('guest.mergeKeepPrimary')}
+                                  </Badge>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-muted flex items-center gap-3 flex-wrap font-mono">
+                                {g.phone && <span>📞 {g.phone}</span>}
+                                {g.id_number && <span>🪪 {g.id_number}</span>}
+                                <span className="font-sans">
+                                  {t('guest.staysCount')}: <strong>{stays}</strong>
+                                </span>
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

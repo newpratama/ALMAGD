@@ -378,3 +378,43 @@ export function validateBookingAmounts(params: {
 
   return result;
 }
+
+/**
+ * Checks whether two units conflict in the villa/room hierarchy
+ * (same unit, or one is the parent villa of the other room).
+ */
+export function hasUnitHierarchyConflict(
+  unitA: { id: number; parent_id?: number | null },
+  unitB: { id: number; parent_id?: number | null }
+): boolean {
+  if (unitA.id === unitB.id) return true;
+  if (unitA.parent_id && unitA.parent_id === unitB.id) return true;
+  if (unitB.parent_id && unitB.parent_id === unitA.id) return true;
+  return false;
+}
+
+/**
+ * Splits a multi-unit booking's grand total and optional first payment across `unitCount` units
+ * with exact integer rounding so the sum ALWAYS equals grandTotal and paidTotal to the single rupiah.
+ */
+export function allocateMultiUnitAmounts(
+  unitCount: number,
+  grandTotal: number,
+  paidTotal: number
+): { unitTotals: number[]; unitPayments: number[] } {
+  const n = Math.max(1, Math.floor(unitCount));
+  const totalInt = Math.max(0, Math.round(grandTotal));
+  const paidInt = Math.max(0, Math.min(totalInt, Math.round(paidTotal)));
+
+  const baseTotal = Math.floor(totalInt / n);
+  const remTotal = totalInt - baseTotal * n;
+  const unitTotals = Array.from({ length: n }, (_, i) => baseTotal + (i < remTotal ? 1 : 0));
+
+  const basePaid = Math.floor(paidInt / n);
+  const remPaid = paidInt - basePaid * n;
+  const unitPayments = Array.from({ length: n }, (_, i) =>
+    Math.min(unitTotals[i], basePaid + (i < remPaid ? 1 : 0))
+  );
+
+  return { unitTotals, unitPayments };
+}

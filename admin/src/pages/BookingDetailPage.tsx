@@ -278,6 +278,23 @@ export const BookingDetailPage: React.FC = () => {
 
           {/* Top Actions */}
           <div className="flex items-center gap-2 flex-wrap">
+            {booking.guest_id && booking.status !== 'cancelled' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const params = new URLSearchParams();
+                  if (booking.guest_id) params.set('guest', booking.guest_id);
+                  if (booking.check_in) params.set('from', booking.check_in);
+                  if (booking.check_out) params.set('to', booking.check_out);
+                  if (booking.source_code) params.set('source', booking.source_code);
+                  if (booking.ota_reference) params.set('otaRef', booking.ota_reference);
+                  navigate(`/bookings/new?${params.toString()}`);
+                }}
+              >
+                + {t('booking.addUnitForSameGuestBtn')}
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"

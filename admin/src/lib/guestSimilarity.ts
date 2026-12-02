@@ -224,3 +224,82 @@ export function rankSimilarGuests<T extends GuestSimilarityCandidate>(
   results.sort((a, b) => b.score - a.score);
   return results.slice(0, limit);
 }
+
+export interface DuplicateGuestGroup<T extends GuestSimilarityCandidate = GuestSimilarityCandidate> {
+  key: string;
+  reason: 'exact_name' | 'exact_phone' | 'exact_id';
+  recommendedPrimaryId: string;
+  guests: T[];
+}
+
+function guestRichnessScore(g: GuestSimilarityCandidate): number {
+  const validStays = (g.bookings || []).filter((b) => b.status !== 'cancelled').length;
+  let score = validStays * 100;
+  if (g.phone) score += 20;
+  if (g.id_number) score += 20;
+  if (g.nationality) score += 5;
+  if (g.tags && g.tags.length > 0) score += 10;
+  return score;
+}
+
+/**
+ * Scans a guest list and groups exact duplicates (same normalized name, phone, or ID).
+ * Recommends keeping the richest guest record (most bookings + contact/ID info).
+ */
+export function findDuplicateGuestGroups<T extends GuestSimilarityCandidate>(
+  guests: T[]
+): DuplicateGuestGroup<T>[] {
+  const byName = new Map<string, T[]>();
+  const byPhone = new Map<string, T[]>();
+  const byId = new Map<string, T[]>();
+
+  for (const g of guests) {
+    const nn = normalizeGuestName(g.full_name);
+    if (nn) {
+      const list = byName.get(nn) || [];
+      list.push(g);
+      byName.set(nn, list);
+    }
+    const np = normalizeGuestPhone(g.phone);
+    if (np.length >= 7) {
+      const list = byPhone.get(np) || [];
+      list.push(g);
+      byPhone.set(np, list);
+    }
+    const nid = (g.id_number || '').replace(/\s+/g, '').toLowerCase();
+    if (nid.length >= 5) {
+      const list = byId.get(nid) || [];
+      list.push(g);
+      byId.set(nid, list);
+    }
+  }
+
+  const seenMemberSets = new Set<string>();
+  const groups: DuplicateGuestGroup<T>[] = [];
+
+  const addGroups = (map: Map<string, T[]>, reason: 'exact_name' | 'exact_phone' | 'exact_id') => {
+    for (const [k, members] of map.entries()) {
+      if (members.length < 2) continue;
+      const sig = members
+        .map((m) => m.id)
+        .sort()
+        .join('|');
+      if (seenMemberSets.has(sig)) continue;
+      seenMemberSets.add(sig);
+
+      const sorted = [...members].sort((a, b) => guestRichnessScore(b) - guestRichnessScore(a));
+      groups.push({
+        key: `${reason}:${k}`,
+        reason,
+        recommendedPrimaryId: sorted[0].id,
+        guests: sorted,
+      });
+    }
+  };
+
+  addGroups(byId, 'exact_id');
+  addGroups(byName, 'exact_name');
+  addGroups(byPhone, 'exact_phone');
+
+  return groups;
+}
