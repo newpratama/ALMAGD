@@ -316,3 +316,65 @@ export function doesGuestNameLookDuplicate(
 
   return false;
 }
+
+export const MIN_TYPICAL_BOOKING_AMOUNT_IDR = 50000;
+
+export interface BookingAmountsValidationResult {
+  totalErrorKey?: string;
+  paymentErrorKey?: string;
+  suspiciousLowTotal: boolean;
+}
+
+/**
+ * Validates booking total_amount and optional first payment amount on creation/edit:
+ * - Blocks total <= 0 on new bookings
+ * - Blocks first payment <= 0 when enabled
+ * - Blocks first payment > total_amount (prevents extra-zero typos / negative balances)
+ * - Flags suspiciously low totals (< Rp 50,000, e.g. typing 350 instead of 350,000)
+ */
+export function validateBookingAmounts(params: {
+  isEdit: boolean;
+  totalAmount: number;
+  hasFirstPayment: boolean;
+  paymentAmount: number;
+  isOta?: boolean;
+  firstPaymentMode?: 'full' | 'partial';
+}): BookingAmountsValidationResult {
+  const {
+    isEdit,
+    totalAmount,
+    hasFirstPayment,
+    paymentAmount,
+    isOta = false,
+    firstPaymentMode = 'full',
+  } = params;
+
+  const result: BookingAmountsValidationResult = {
+    suspiciousLowTotal:
+      Number.isFinite(totalAmount) &&
+      totalAmount > 0 &&
+      totalAmount < MIN_TYPICAL_BOOKING_AMOUNT_IDR,
+  };
+
+  if (!Number.isFinite(totalAmount) || totalAmount < 0) {
+    result.totalErrorKey = 'booking.totalMustBePositive';
+    return result;
+  }
+
+  if (!isEdit && totalAmount <= 0) {
+    result.totalErrorKey = 'booking.totalMustBePositive';
+    return result;
+  }
+
+  if (!isEdit && hasFirstPayment && !isOta && firstPaymentMode === 'partial') {
+    if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+      result.paymentErrorKey = 'booking.firstPaymentMustBePositive';
+    } else if (paymentAmount > totalAmount) {
+      result.paymentErrorKey = 'booking.firstPaymentExceedsTotal';
+    }
+  } else if (!isEdit && hasFirstPayment && !isOta && paymentAmount > totalAmount) {
+    result.paymentErrorKey = 'booking.firstPaymentExceedsTotal';
+  }
+
+  return result;
+}

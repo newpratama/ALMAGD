@@ -6,6 +6,7 @@ import {
   getInitialBookingPricingState,
   isEligibleForAutoCheckout,
   isOtaCommissionableSource,
+  validateBookingAmounts,
   validateOtaReference,
 } from './bookingHelpers';
 import { calcOtaNetPayout, formatIDRWithCommas } from './money';
@@ -239,5 +240,78 @@ describe('bookingHelpers error-prevention utilities', () => {
         '2026-12-02'
       )
     ).toBe(false);
+  });
+
+  it('prevents total/first-payment mismatches, zero totals, overpayments, and missing-zero typos', () => {
+    // Blocks 0 total on new booking
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 0,
+        hasFirstPayment: true,
+        paymentAmount: 0,
+      })
+    ).toEqual({
+      totalErrorKey: 'booking.totalMustBePositive',
+      suspiciousLowTotal: false,
+    });
+
+    // Blocks first payment exceeding total (e.g. extra zero typo: 3,500,000 vs 350,000)
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 350000,
+        hasFirstPayment: true,
+        paymentAmount: 3500000,
+        isOta: false,
+        firstPaymentMode: 'partial',
+      })
+    ).toEqual({
+      paymentErrorKey: 'booking.firstPaymentExceedsTotal',
+      suspiciousLowTotal: false,
+    });
+
+    // Blocks zero/negative partial deposit
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 500000,
+        hasFirstPayment: true,
+        paymentAmount: 0,
+        isOta: false,
+        firstPaymentMode: 'partial',
+      })
+    ).toEqual({
+      paymentErrorKey: 'booking.firstPaymentMustBePositive',
+      suspiciousLowTotal: false,
+    });
+
+    // Flags suspicious low total (< Rp 50,000, e.g. 350 instead of 350,000)
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 350,
+        hasFirstPayment: true,
+        paymentAmount: 350,
+        isOta: false,
+        firstPaymentMode: 'full',
+      })
+    ).toEqual({
+      suspiciousLowTotal: true,
+    });
+
+    // Clean valid partial deposit
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 1000000,
+        hasFirstPayment: true,
+        paymentAmount: 500000,
+        isOta: false,
+        firstPaymentMode: 'partial',
+      })
+    ).toEqual({
+      suspiciousLowTotal: false,
+    });
   });
 });

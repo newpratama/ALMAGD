@@ -20,6 +20,7 @@ import {
   getInitialBookingPricingState,
   isOtaCommissionableSource,
   isOtaSource,
+  validateBookingAmounts,
   validateOtaReference,
 } from '../../lib/bookingHelpers';
 import {
@@ -107,6 +108,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
   // First payment
   const [hasFirstPayment, setHasFirstPayment] = useState<boolean>(!isEdit);
+  const [firstPaymentMode, setFirstPaymentMode] = useState<'full' | 'partial'>('full');
   const [paymentAmount, setPaymentAmount] = useState<number>(
     initialBooking ? Number(initialBooking.total_amount) : 1000000
   );
@@ -114,6 +116,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     isOtaSource(initialBooking?.source_code) ? 'app' : 'cash'
   );
   const [paymentRef, setPaymentRef] = useState<string>(initialBooking?.ota_reference || '');
+  const [lowTotalConfirmOpen, setLowTotalConfirmOpen] = useState(false);
 
   const formRef = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -128,6 +131,26 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     isEdit,
     initialOtaReference: initialBooking?.ota_reference,
     initialSourceCode: initialBooking?.source_code,
+  });
+
+  // For all OTA bookings or Full Payment mode, first payment is automatically locked to totalAmount
+  const isFirstPaymentLockedToTotal = isOta || firstPaymentMode === 'full';
+  const effectivePaymentAmount = hasFirstPayment
+    ? isFirstPaymentLockedToTotal
+      ? totalAmount
+      : paymentAmount
+    : 0;
+  const effectivePaymentMethod: 'cash' | 'transfer' | 'app' | 'other' = isOta
+    ? 'app'
+    : paymentMethod;
+
+  const amountValidation = validateBookingAmounts({
+    isEdit,
+    totalAmount,
+    hasFirstPayment,
+    paymentAmount: effectivePaymentAmount,
+    isOta,
+    firstPaymentMode,
   });
 
   // Live debounced duplicate check (checks same OTA ref or same guest/name + check-in + source)
@@ -345,10 +368,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         };
 
         const firstPaymentPayload =
-          hasFirstPayment && paymentAmount > 0
+          hasFirstPayment && effectivePaymentAmount > 0
             ? {
-                amount: isOtaCommissionable ? totalAmount : paymentAmount,
-                method: isOtaCommissionable ? 'app' : paymentMethod,
+                amount: effectivePaymentAmount,
+                method: effectivePaymentMethod,
                 paid_on: checkIn,
                 reference:
                   paymentRef.trim() ||
@@ -378,6 +401,31 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const runDuplicateCheckAndPersist = async () => {
+    setIsSubmitting(true);
+    try {
+      const freshMatches = await findPotentialDuplicateBookings({
+        guestId,
+        guestName,
+        checkIn,
+        sourceCode,
+        otaReference: otaReference.trim(),
+        excludeBookingId: initialBooking?.id,
+      });
+      setDuplicateMatches(freshMatches);
+      if (freshMatches.length > 0) {
+        setPendingDuplicateMatches(freshMatches);
+        setDuplicateConfirmOpen(true);
+        setIsSubmitting(false);
+        return;
+      }
+    } catch {
+      // Do not block saving if duplicate check fails transiently
+    }
+
+    await persistBooking();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -458,6 +506,16 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       missingFields.push(t('booking.otaReference'));
     }
 
+    // Strict Total vs First Payment guardrail validation
+    if (amountValidation.totalErrorKey) {
+      fieldErrors.totalAmount = t(amountValidation.totalErrorKey);
+      extraDetails.push(t(amountValidation.totalErrorKey));
+    }
+    if (amountValidation.paymentErrorKey) {
+      fieldErrors.paymentAmount = t(amountValidation.paymentErrorKey);
+      extraDetails.push(t(amountValidation.paymentErrorKey));
+    }
+
     if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
       showToast('error', formatMissingFieldsMessage(missingFields, t, extraDetails));
@@ -465,29 +523,13 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       return;
     }
 
-    // Fresh server-side duplicate check before creating/saving
-    setIsSubmitting(true);
-    try {
-      const freshMatches = await findPotentialDuplicateBookings({
-        guestId,
-        guestName,
-        checkIn,
-        sourceCode,
-        otaReference: otaReference.trim(),
-        excludeBookingId: initialBooking?.id,
-      });
-      setDuplicateMatches(freshMatches);
-      if (freshMatches.length > 0) {
-        setPendingDuplicateMatches(freshMatches);
-        setDuplicateConfirmOpen(true);
-        setIsSubmitting(false);
-        return;
-      }
-    } catch {
-      // Do not block saving if duplicate check fails transiently
+    // Confirm if total is suspiciously low (< Rp 50,000, e.g. missing trailing zeros)
+    if (amountValidation.suspiciousLowTotal) {
+      setLowTotalConfirmOpen(true);
+      return;
     }
 
-    await persistBooking();
+    await runDuplicateCheckAndPersist();
   };
 
   return (
@@ -791,6 +833,18 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             </div>
           </div>
 
+          {/* Low-total typo warning (< Rp 50,000, e.g. missing trailing zeros) */}
+          {amountValidation.suspiciousLowTotal && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900 flex items-center gap-2">
+              <span className="text-base shrink-0">⚠️</span>
+              <span>
+                {t('booking.suspiciousLowTotalWarning', {
+                  amount: formatIDRWithCommas(totalAmount),
+                })}
+              </span>
+            </div>
+          )}
+
           <Field label={t('booking.notes')}>
             <Textarea
               rows={2}
@@ -847,6 +901,52 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
           {hasFirstPayment ? (
             <div className="space-y-4">
+              {/* Walk-in / Direct: Clear 2-option Full Payment vs Partial Deposit switch */}
+              {!isOta && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirstPaymentMode('full');
+                      setPaymentAmount(totalAmount);
+                      setErrors((prev) => ({ ...prev, paymentAmount: '' }));
+                    }}
+                    className={`p-3 rounded-xl border-2 text-start text-xs font-bold transition-all flex items-center justify-between gap-2 ${
+                      firstPaymentMode === 'full'
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-950 shadow-xs'
+                        : 'bg-white border-line text-muted hover:border-navy/40 hover:text-ink'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span>{firstPaymentMode === 'full' ? '🟢' : '⚪'}</span>
+                      <span>{t('booking.firstPaymentModeFull')}</span>
+                    </span>
+                    <span className="font-mono text-emerald-800">
+                      {formatIDRWithCommas(totalAmount)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirstPaymentMode('partial');
+                      if (paymentAmount >= totalAmount && totalAmount > 0) {
+                        setPaymentAmount(Math.round(totalAmount / 2));
+                      }
+                      setErrors((prev) => ({ ...prev, paymentAmount: '' }));
+                    }}
+                    className={`p-3 rounded-xl border-2 text-start text-xs font-bold transition-all flex items-center gap-2 ${
+                      firstPaymentMode === 'partial'
+                        ? 'bg-amber-50 border-amber-500 text-amber-950 shadow-xs'
+                        : 'bg-white border-line text-muted hover:border-navy/40 hover:text-ink'
+                    }`}
+                  >
+                    <span>{firstPaymentMode === 'partial' ? '🟡' : '⚪'}</span>
+                    <span>{t('booking.firstPaymentModePartial')}</span>
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Field
                   label={
@@ -857,31 +957,48 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                       : t('booking.amount')
                   }
                   required
+                  error={errors.paymentAmount}
                 >
-                  {isOtaCommissionable ? (
-                    <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg text-sm font-mono font-black text-emerald-800 flex items-center justify-between">
-                      <span>🟢 {formatIDRWithCommas(totalAmount)}</span>
+                  {isFirstPaymentLockedToTotal ? (
+                    <div className="space-y-1">
+                      <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg text-sm font-mono font-black text-emerald-800 flex items-center justify-between">
+                        <span>🟢 {formatIDRWithCommas(totalAmount)}</span>
+                      </div>
+                      <p className="text-[10px] text-emerald-800/90 font-medium">
+                        {t('booking.firstPaymentAutoMatchedNote')}
+                      </p>
                     </div>
                   ) : (
-                    <MoneyInput
-                      value={paymentAmount}
-                      onChange={(val) => setPaymentAmount(val)}
-                      fullAmountButton={
-                        totalAmount > 0
-                          ? {
-                              amount: totalAmount,
-                              label: t('booking.fullAmount'),
-                            }
-                          : undefined
-                      }
-                    />
+                    <div className="space-y-1.5">
+                      <MoneyInput
+                        value={paymentAmount}
+                        error={Boolean(errors.paymentAmount) || paymentAmount > totalAmount}
+                        onChange={(val) => {
+                          setPaymentAmount(val);
+                          setErrors((prev) => ({ ...prev, paymentAmount: '' }));
+                        }}
+                        fullAmountButton={
+                          totalAmount > 0
+                            ? {
+                                amount: Math.round(totalAmount / 2),
+                                label: t('booking.halfDeposit'),
+                              }
+                            : undefined
+                        }
+                      />
+                      {!errors.paymentAmount && paymentAmount > totalAmount && (
+                        <p className="text-[11px] font-bold text-danger">
+                          ⚠️ {t('booking.firstPaymentExceedsTotal')}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </Field>
 
                 <Field label={t('booking.method')} required>
                   <Select
-                    value={isOtaCommissionable ? 'app' : paymentMethod}
-                    disabled={isOtaCommissionable}
+                    value={effectivePaymentMethod}
+                    disabled={isOta}
                     onChange={(e) => {
                       const newM = e.target.value as typeof paymentMethod;
                       setPaymentMethod(newM);
@@ -897,7 +1014,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                     <option value="app">{t('paymentMethod.app')}</option>
                     <option value="other">{t('paymentMethod.other')}</option>
                   </Select>
-                  {isOtaCommissionable && (
+                  {isOta && (
                     <p className="mt-1 text-[10px] text-blue-700">
                       {t('booking.otaUnifiedMethodLockedNote')}
                     </p>
@@ -906,11 +1023,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
                 <Field
                   label={
-                    paymentMethod === 'app'
+                    effectivePaymentMethod === 'app'
                       ? `${t('booking.reference')} (${t('booking.refAppHint')})`
-                      : paymentMethod === 'transfer'
+                      : effectivePaymentMethod === 'transfer'
                       ? `${t('booking.reference')} (${t('booking.refTransferHint')})`
-                      : paymentMethod === 'cash'
+                      : effectivePaymentMethod === 'cash'
                       ? `${t('booking.reference')} (${t('booking.refCashHint')})`
                       : t('booking.reference')
                   }
@@ -918,11 +1035,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   <Input
                     type="text"
                     placeholder={
-                      paymentMethod === 'cash'
+                      effectivePaymentMethod === 'cash'
                         ? t('booking.refCashPlaceholder')
-                        : paymentMethod === 'app'
+                        : effectivePaymentMethod === 'app'
                         ? otaReference || t('booking.refAppPlaceholder')
-                        : paymentMethod === 'transfer'
+                        : effectivePaymentMethod === 'transfer'
                         ? t('booking.refTransferPlaceholder')
                         : t('booking.refDefaultPlaceholder')
                     }
@@ -933,20 +1050,32 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               </div>
 
               {/* Live remaining balance calculation badge */}
-              <div className="p-3 rounded-lg border text-xs flex items-center justify-between gap-2 bg-stone/30 border-line/60">
+              <div
+                className={`p-3 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                  effectivePaymentAmount > totalAmount
+                    ? 'bg-rose-50 border-rose-300'
+                    : 'bg-stone/30 border-line/60'
+                }`}
+              >
                 <span className="font-medium text-ink">
                   {isOta ? t('booking.otaRemainingAtReception') : `${t('booking.remainingBalance')}:`}
                 </span>
                 <span
                   className={`font-bold px-2 py-0.5 rounded text-xs ${
-                    totalAmount - paymentAmount <= 0
+                    effectivePaymentAmount > totalAmount
+                      ? 'bg-danger/15 text-danger'
+                      : totalAmount - effectivePaymentAmount === 0
                       ? 'bg-success/15 text-success'
                       : 'bg-warning/15 text-warning'
                   }`}
                 >
-                  {totalAmount - paymentAmount <= 0
-                    ? isOta ? t('booking.otaFullyPaidViaApp') : t('booking.fullyPaidBadge')
-                    : `${formatIDRWithCommas(Math.max(0, totalAmount - paymentAmount))}`}
+                  {effectivePaymentAmount > totalAmount
+                    ? `⚠️ ${t('booking.firstPaymentExceedsTotal')}`
+                    : totalAmount - effectivePaymentAmount === 0
+                    ? isOta
+                      ? t('booking.otaFullyPaidViaApp')
+                      : t('booking.fullyPaidBadge')
+                    : `${formatIDRWithCommas(Math.max(0, totalAmount - effectivePaymentAmount))}`}
                 </span>
               </div>
             </div>
@@ -1003,6 +1132,57 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         </div>
       )}
 
+      {/* Pre-Save Financial Summary Bar (prevents Total vs Paid mistakes at a glance) */}
+      {!isEdit && (
+        <div className="p-4 rounded-2xl bg-navy/5 border border-navy/20 space-y-2.5 text-start">
+          <div className="text-xs font-bold text-navy flex items-center gap-1.5">
+            <span>🧾</span>
+            <span>{t('booking.preSaveSummaryTitle')}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="bg-white rounded-xl p-3 border border-line/80">
+              <div className="text-[11px] text-muted font-medium">{t('booking.totalPrice')}</div>
+              <div className="font-mono text-base font-black text-navy mt-0.5">
+                {formatIDRWithCommas(totalAmount)}
+              </div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-line/80">
+              <div className="text-[11px] text-muted font-medium flex items-center justify-between gap-1">
+                <span>{t('booking.preSavePaidNow')}</span>
+                {hasFirstPayment && (
+                  <span className="text-[10px] font-bold text-navy">
+                    ({t(`paymentMethod.${effectivePaymentMethod}`)})
+                  </span>
+                )}
+              </div>
+              <div
+                className={`font-mono text-base font-black mt-0.5 ${
+                  effectivePaymentAmount > totalAmount ? 'text-danger' : 'text-emerald-700'
+                }`}
+              >
+                {formatIDRWithCommas(effectivePaymentAmount)}
+              </div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-line/80">
+              <div className="text-[11px] text-muted font-medium">{t('booking.preSaveRemaining')}</div>
+              <div
+                className={`font-mono text-base font-black mt-0.5 ${
+                  effectivePaymentAmount > totalAmount
+                    ? 'text-danger'
+                    : totalAmount - effectivePaymentAmount === 0
+                    ? 'text-emerald-700'
+                    : 'text-amber-700'
+                }`}
+              >
+                {effectivePaymentAmount > totalAmount
+                  ? '⚠️'
+                  : formatIDRWithCommas(Math.max(0, totalAmount - effectivePaymentAmount))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Submit Buttons */}
       <div className="flex items-center justify-end gap-3">
         {onCancel && (
@@ -1014,6 +1194,22 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           {isSubmitting ? t('common.loading') : isEdit ? t('booking.editTitle') : t('booking.createTitle')}
         </Button>
       </div>
+
+      {/* Suspicious Low Total Confirmation Dialog (< Rp 50,000) */}
+      <ConfirmDialog
+        isOpen={lowTotalConfirmOpen}
+        onClose={() => setLowTotalConfirmOpen(false)}
+        onConfirm={async () => {
+          setLowTotalConfirmOpen(false);
+          await runDuplicateCheckAndPersist();
+        }}
+        title={t('booking.suspiciousLowTotalConfirmTitle')}
+        message={t('booking.suspiciousLowTotalConfirmMsg', {
+          amount: formatIDRWithCommas(totalAmount),
+        })}
+        variant="danger"
+        loading={isSubmitting}
+      />
 
       {/* Pre-Submit Duplicate Confirmation Dialog */}
       <ConfirmDialog
