@@ -50,11 +50,11 @@ export const Modal: React.FC<ModalProps> = ({
         aria-hidden="true"
       />
 
-      <div className="flex min-h-full items-center justify-center p-4 text-center sm:p-0">
+      <div className="flex min-h-full items-end sm:items-center justify-center p-0 text-center sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
-          className={`relative transform overflow-hidden rounded-xl bg-white text-start shadow-xl transition-all w-full my-8 border border-line ${maxWidthStyles}`}
+          className={`relative transform overflow-y-auto overflow-x-hidden rounded-t-2xl sm:rounded-xl bg-white text-start shadow-xl transition-all w-full my-0 sm:my-8 max-h-[92vh] max-h-[92dvh] border border-line ${maxWidthStyles}`}
         >
           {title && (
             <div className="px-5 py-4 border-b border-line flex items-center justify-between">

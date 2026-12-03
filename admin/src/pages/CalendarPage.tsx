@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useI18n } from '../i18n/I18nProvider';
 import { supabase } from '../lib/supabase';
 import { todayISO, addDaysISO } from '../lib/dates';
+import { getDefaultCalendarDays } from '../lib/calendarLayout';
+import { useViewportWidth } from '../lib/useViewportWidth';
 import { useAvailableUnits } from '../api/units';
 import { CalendarToolbar, type CalendarUnitFilter } from '../components/calendar/CalendarToolbar';
 import { RoomCalendar } from '../components/calendar/RoomCalendar';
@@ -13,15 +15,25 @@ import { DateInput } from '../components/ui/DateInput';
 export const CalendarPage: React.FC = () => {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const viewportWidth = useViewportWidth();
 
   // Start 2 days before today by default so recent stays are visible
   const [startDate, setStartDate] = useState<string>(addDaysISO(todayISO(), -2));
-  const [daysCount, setDaysCount] = useState<7 | 14 | 30>(30);
+  // Phones default to 7 days, tablets to 14, desktops to 30 for readable columns
+  const [daysCount, setDaysCount] = useState<7 | 14 | 30>(() =>
+    getDefaultCalendarDays(typeof window === 'undefined' ? 1280 : window.innerWidth)
+  );
   const [unitFilter, setUnitFilter] = useState<CalendarUnitFilter>('all');
   const [unitSearch, setUnitSearch] = useState<string>('');
   const [collapsedVillas, setCollapsedVillas] = useState<boolean>(false);
-  const [showRibbon, setShowRibbon] = useState<boolean>(true);
+  // Hide the KPI ribbon by default on phones/tablets to give the grid more room
+  const [showRibbon, setShowRibbon] = useState<boolean>(
+    () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
+  );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // Number of days used in the fullscreen focus view (responsive)
+  const fullscreenDays = getDefaultCalendarDays(viewportWidth) === 7 ? 14 : 30;
 
   const today = todayISO();
   const tomorrow = addDaysISO(today, 1);
@@ -111,8 +123,8 @@ export const CalendarPage: React.FC = () => {
 
   const handleEnterFullscreen = () => {
     setIsFullscreen(true);
-    setDaysCount(30);
-    setStartDate(todayISO()); // Directly starts with today so today + 29 days ahead are in view!
+    setDaysCount(fullscreenDays as 7 | 14 | 30);
+    setStartDate(todayISO()); // Directly starts with today so the upcoming days are in view!
     try {
       if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
         document.documentElement.requestFullscreen().catch(() => {});
@@ -149,11 +161,11 @@ export const CalendarPage: React.FC = () => {
   }, [isFullscreen]);
 
   return (
-    <div className="space-y-4 w-full text-start">
+    <div className="space-y-3 sm:space-y-4 w-full text-start">
       {/* Page Header with New Booking Action */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-black text-navy tracking-tight">{t('nav.calendar')}</h1>
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center justify-between sm:justify-start gap-3">
+          <h1 className="text-xl sm:text-2xl font-black text-navy tracking-tight">{t('nav.calendar')}</h1>
           <Button
             variant="ghost"
             size="sm"
@@ -170,7 +182,7 @@ export const CalendarPage: React.FC = () => {
             variant="secondary"
             size="sm"
             onClick={handleEnterFullscreen}
-            className="shadow-xs font-bold flex items-center gap-1.5 border-navy/30 bg-navy/5 text-navy hover:bg-navy hover:text-white transition-all"
+            className="flex-1 sm:flex-none shadow-xs font-bold flex items-center justify-center gap-1.5 border-navy/30 bg-navy/5 text-navy hover:bg-navy hover:text-white transition-all"
             title={t('calendar.fullscreenTooltip')}
           >
             <span className="text-sm">⛶</span>
@@ -180,7 +192,7 @@ export const CalendarPage: React.FC = () => {
             variant="primary"
             size="sm"
             onClick={() => navigate('/bookings/new')}
-            className="shadow-sm font-semibold flex items-center gap-1.5"
+            className="flex-1 sm:flex-none shadow-sm font-semibold flex items-center justify-center gap-1.5"
           >
             <span>➕</span>
             <span>{t('calendar.newBookingBtn')}</span>
@@ -237,7 +249,7 @@ export const CalendarPage: React.FC = () => {
             <span className="text-xl">🚪</span>
           </div>
 
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between col-span-2 sm:col-span-1">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.balanceDueAlert')}</div>
               <div className="text-lg font-black text-danger font-mono mt-0.5">
@@ -274,71 +286,106 @@ export const CalendarPage: React.FC = () => {
         unitFilter={unitFilter}
         unitSearch={unitSearch}
         collapsedVillas={collapsedVillas}
-        maxHeightClass={showRibbon ? 'max-h-[calc(100vh-310px)]' : 'max-h-[calc(100vh-210px)]'}
+        maxHeightClass={
+          showRibbon
+            ? 'max-h-[68vh] max-h-[68dvh] lg:max-h-[calc(100vh-310px)]'
+            : 'max-h-[78vh] max-h-[78dvh] lg:max-h-[calc(100vh-210px)]'
+        }
       />
 
-      {/* Fullscreen Dedicated View (Focus Mode: Calendar only, 30 days starting with Today, full screen height and width) */}
+      {/* Fullscreen Dedicated View (Focus Mode: Responsive on phone, tablet & desktop) */}
       {isFullscreen && (
-        <div className="fixed inset-0 z-50 bg-[#F4F6F8] flex flex-col w-screen h-screen overflow-hidden text-start animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-[#F4F6F8] flex flex-col w-screen h-screen h-[100dvh] overflow-hidden text-start animate-in fade-in duration-200">
           {/* Fullscreen Header & Compact Navigation Bar */}
-          <div className="bg-navy text-white px-4 py-2.5 flex items-center justify-between gap-3 shadow-md shrink-0">
-            <div className="flex items-center gap-3">
-              <span className="text-xl">📅</span>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-sm sm:text-base font-black text-white">
-                    {t('calendar.fullscreenTitle')}
-                  </h2>
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gold text-navy font-mono shadow-xs">
-                    {t('calendar.todayBtn')}: {today}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-300 hidden sm:flex items-center gap-2 mt-0.5">
-                  <span>{t('calendar.fsAvailableToday')} <b className="text-emerald-400 font-mono">{availableUnits.length}</b></span>
-                  <span>•</span>
-                  <span>{t('calendar.fsInHouse')} <b className="text-gold-light font-mono">{inHouseBookings.length}</b></span>
-                  <span>•</span>
-                  <span>{t('calendar.fsArrivals')} <b className="text-white font-mono">{arrivalsCount}</b></span>
-                  <span>•</span>
-                  <span>{t('calendar.fsDepartures')} <b className="text-slate-300 font-mono">{departuresCount}</b></span>
+          <div className="bg-navy text-white px-3 sm:px-4 py-2 sm:py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 shadow-md shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <span className="text-lg sm:text-xl shrink-0">📅</span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xs sm:text-base font-black text-white truncate">
+                      {t('calendar.fullscreenTitle')}
+                    </h2>
+                    <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-gold text-navy font-mono shadow-xs shrink-0">
+                      {today}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300 hidden sm:flex items-center gap-2 mt-0.5">
+                    <span>{t('calendar.fsAvailableToday')} <b className="text-emerald-400 font-mono">{availableUnits.length}</b></span>
+                    <span>•</span>
+                    <span>{t('calendar.fsInHouse')} <b className="text-gold-light font-mono">{inHouseBookings.length}</b></span>
+                    <span>•</span>
+                    <span>{t('calendar.fsArrivals')} <b className="text-white font-mono">{arrivalsCount}</b></span>
+                    <span>•</span>
+                    <span>{t('calendar.fsDepartures')} <b className="text-slate-300 font-mono">{departuresCount}</b></span>
+                  </div>
                 </div>
               </div>
+
+              {/* Mobile Exit Button right in top row */}
+              <button
+                type="button"
+                onClick={handleExitFullscreen}
+                className="md:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-xs shrink-0"
+                title={t('calendar.exitFullscreenTooltip')}
+              >
+                <span className="text-sm">⤓</span>
+                <span>{t('calendar.exitFullscreen')}</span>
+              </button>
             </div>
 
             {/* Quick Navigation Controls in Fullscreen */}
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-0.5 md:pb-0">
               <button
                 type="button"
                 onClick={handlePrev}
-                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                className="px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
               >
-                ◀ {t('calendar.prev')}
+                ◀ <span className="hidden sm:inline">{t('calendar.prev')}</span>
               </button>
               <DateInput
                 value={startDate}
                 onChange={(e) => e.target.value && setStartDate(e.target.value)}
                 iconClassName="text-slate-300 hover:text-white"
-                className="w-36 text-xs py-1 px-2 rounded-lg bg-slate-800 text-white border border-slate-700 font-mono"
+                className="w-32 sm:w-36 text-xs py-1.5 sm:py-1 px-2 rounded-lg bg-slate-800 text-white border border-slate-700 font-mono shrink-0"
               />
               <button
                 type="button"
                 onClick={() => setStartDate(todayISO())}
-                className="px-2.5 py-1 text-xs font-bold rounded-lg bg-gold text-navy hover:bg-gold-light"
+                className="px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-lg bg-gold text-navy hover:bg-gold-light shrink-0"
               >
                 {t('calendar.todayBtn')}
               </button>
               <button
                 type="button"
                 onClick={handleNext}
-                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                className="px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
               >
-                {t('calendar.next')} ▶
+                <span className="hidden sm:inline">{t('calendar.next')}</span> ▶
               </button>
+
+              {/* 7 / 14 / 30 Days Switcher in Fullscreen */}
+              <div className="flex items-center gap-0.5 bg-slate-800 p-0.5 rounded-lg border border-slate-700 shrink-0">
+                {([7, 14, 30] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDaysCount(d)}
+                    className={`px-2 py-1 text-[11px] font-bold rounded-md transition-colors ${
+                      daysCount === d
+                        ? 'bg-gold text-navy'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
 
               <button
                 type="button"
                 onClick={() => setCollapsedVillas((v) => !v)}
-                className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
               >
                 <span>🏛️</span>
                 <span>{collapsedVillas ? t('calendar.expandVillas') : t('calendar.collapseVillas')}</span>
@@ -347,7 +394,7 @@ export const CalendarPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExitFullscreen}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-xs ms-2"
+                className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-xs ms-1 shrink-0"
                 title={t('calendar.exitFullscreenTooltip')}
               >
                 <span className="text-sm">⤓</span>
@@ -357,27 +404,27 @@ export const CalendarPage: React.FC = () => {
           </div>
 
           {/* Fullscreen Sub-bar: Filters & Search */}
-          <div className="bg-white px-4 py-2 border-b border-line flex items-center justify-between gap-3 shrink-0 flex-wrap">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <div className="flex items-center gap-1 bg-stone/40 p-0.5 rounded-lg border border-line text-xs font-semibold">
+          <div className="bg-white px-3 sm:px-4 py-2 border-b border-line flex items-center justify-between gap-2 sm:gap-3 shrink-0 flex-wrap">
+            <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+              <div className="flex items-center gap-1 bg-stone/40 p-0.5 rounded-lg border border-line text-xs font-semibold flex-1 sm:flex-none overflow-x-auto">
                 <button
                   type="button"
                   onClick={() => setUnitFilter('all')}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${unitFilter === 'all' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'all' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterAll')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnitFilter('villas')}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${unitFilter === 'villas' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'villas' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterVillas')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnitFilter('independent')}
-                  className={`px-2.5 py-1 rounded-md transition-colors ${unitFilter === 'independent' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'independent' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterIndependent')}
                 </button>
@@ -388,7 +435,7 @@ export const CalendarPage: React.FC = () => {
                 value={unitSearch}
                 onChange={(e) => setUnitSearch(e.target.value)}
                 placeholder={t('calendar.searchUnit')}
-                className="h-8 text-xs px-3 rounded-lg border border-line bg-stone/20 focus:bg-white w-52 sm:w-72"
+                className="h-8 text-xs px-3 rounded-lg border border-line bg-stone/20 focus:bg-white w-full sm:w-64"
               />
             </div>
 
@@ -404,14 +451,14 @@ export const CalendarPage: React.FC = () => {
           </div>
 
           {/* Fullscreen Calendar Grid Container */}
-          <div className="flex-1 overflow-hidden p-2 sm:p-3 bg-white">
+          <div className="flex-1 min-h-0 overflow-hidden p-1.5 sm:p-3 bg-white flex flex-col">
             <RoomCalendar
               startDate={startDate}
-              daysCount={30}
+              daysCount={daysCount}
               unitFilter={unitFilter}
               unitSearch={unitSearch}
               collapsedVillas={collapsedVillas}
-              maxHeightClass="h-[calc(100vh-125px)] max-h-[calc(100vh-125px)]"
+              maxHeightClass="h-full max-h-full"
             />
           </div>
         </div>

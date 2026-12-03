@@ -9,6 +9,8 @@ import type { CalendarUnitFilter } from './CalendarToolbar';
 import { todayISO, eachNight, addDaysISO, parseDateRange, formatDateHuman } from '../../lib/dates';
 import { formatIDR } from '../../lib/money';
 import { friendlyError } from '../../lib/errors';
+import { getCalendarLayout } from '../../lib/calendarLayout';
+import { canHover, useViewportWidth } from '../../lib/useViewportWidth';
 import { Spinner } from '../ui/Spinner';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -40,6 +42,11 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   const endDate = addDaysISO(startDate, daysCount);
   const dates = eachNight(startDate, endDate);
   const today = todayISO();
+
+  const viewportWidth = useViewportWidth();
+  const layout = getCalendarLayout(viewportWidth, daysCount);
+  const isPhone = layout.density === 'phone';
+  const hoverCapable = canHover();
 
   // Local state for toggling specific villa collapse
   const [toggledVillaIds, setToggledVillaIds] = useState<Set<number>>(new Set());
@@ -202,51 +209,81 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
     );
   }
 
-  const colMinWidth = daysCount === 7 ? '110px' : daysCount === 14 ? '68px' : '44px';
-
   return (
     <div className="bg-white rounded-xl border border-line shadow-xs overflow-hidden text-start w-full relative">
-      <div className={`overflow-x-auto overflow-y-auto ${maxHeightClass || 'max-h-[calc(100vh-310px)]'} min-h-[440px] relative scroll-smooth overscroll-y-auto`}>
-        <table className="w-full min-w-full table-fixed border-collapse text-xs select-none">
+      <div
+        className={`overflow-x-auto overflow-y-auto ${
+          maxHeightClass || 'max-h-[72vh] max-h-[72dvh] lg:max-h-[calc(100vh-310px)]'
+        } min-h-[360px] lg:min-h-[440px] relative overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]`}
+      >
+        <table
+          className="border-collapse text-xs select-none"
+          style={{
+            tableLayout: 'fixed',
+            width: `max(100%, ${layout.tableMinWidth}px)`,
+            minWidth: `${layout.tableMinWidth}px`,
+          }}
+        >
+          <colgroup>
+            <col style={{ width: `${layout.unitColWidth}px` }} />
+            {dates.map((date) => (
+              <col key={date} style={{ width: `${layout.dayColWidth}px` }} />
+            ))}
+          </colgroup>
+
           {/* Header Row: Days */}
           <thead className="sticky top-0 z-30 bg-stone/95 backdrop-blur-xs shadow-xs border-b border-line">
             <tr>
               {/* Unit Column Header */}
-              <th className="sticky start-0 z-40 bg-stone/95 p-3 text-start font-bold text-navy border-e border-line w-[210px] min-w-[210px]">
-                <div className="flex items-center justify-between">
-                  <span>{t('booking.unit')}</span>
-                  <span className="text-[11px] text-muted font-mono font-normal">
+              <th
+                className="sticky start-0 z-40 bg-stone p-2 sm:p-3 text-start font-bold text-navy border-e border-line shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)]"
+                style={{ width: layout.unitColWidth, minWidth: layout.unitColWidth }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate text-[11px] sm:text-xs">{t('booking.unit')}</span>
+                  <span className="text-[10px] text-muted font-mono font-normal shrink-0">
                     ({filteredUnits.length})
                   </span>
                 </div>
               </th>
 
               {/* Day Headers */}
-              {dates.map((date) => {
+              {dates.map((date, dateIdx) => {
                 const isCurrentToday = date === today;
                 const d = new Date(date + 'T00:00:00Z');
                 const dayNum = d.getUTCDate();
                 const dayOfWeek = d.getUTCDay();
                 const isWeekend = dayOfWeek === 5 || dayOfWeek === 6 || dayOfWeek === 0; // Fri, Sat, Sun
                 const dayName = d.toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'id-ID', {
-                  weekday: 'narrow',
+                  weekday: layout.dayColWidth >= 60 ? 'short' : 'narrow',
                   timeZone: 'UTC',
                 });
+                const showMonth = dateIdx === 0 || dayNum === 1;
+                const monthLabel = showMonth
+                  ? d.toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'id-ID', {
+                      month: 'short',
+                      timeZone: 'UTC',
+                    })
+                  : '';
 
                 return (
                   <th
                     key={date}
-                    style={{ minWidth: colMinWidth }}
-                    className={`p-2 text-center border-e border-line transition-colors ${
+                    className={`px-0.5 py-1.5 sm:p-2 text-center border-e border-line transition-colors overflow-hidden ${
                       isCurrentToday
                         ? 'bg-gold/25 text-navy font-black ring-2 ring-gold ring-inset'
                         : isWeekend
                         ? 'bg-stone/40 text-ink'
                         : 'text-muted'
-                    }`}
+                    } ${showMonth && !isCurrentToday ? 'border-s-2 border-s-navy/30' : ''}`}
                   >
-                    <div className="text-[10px] uppercase font-semibold tracking-wider">{dayName}</div>
-                    <div className="text-sm font-black font-mono">{dayNum}</div>
+                    <div className="h-3 text-[9px] leading-3 font-bold text-navy/70 truncate">
+                      {monthLabel}
+                    </div>
+                    <div className="text-[10px] leading-4 uppercase font-semibold truncate">
+                      {dayName}
+                    </div>
+                    <div className="text-xs sm:text-sm leading-4 font-black font-mono">{dayNum}</div>
                   </th>
                 );
               })}
@@ -285,40 +322,47 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 >
                   {/* Sticky Unit Column */}
                   <td
-                    className={`sticky start-0 z-20 p-2.5 border-e border-line whitespace-nowrap w-[210px] min-w-[210px] ${
+                    className={`sticky start-0 z-20 p-1.5 sm:p-2.5 border-e border-line shadow-[2px_0_4px_-2px_rgba(0,0,0,0.10)] overflow-hidden ${
                       hasDivider ? 'border-t-4 border-navy/30' : ''
                     } ${
                       isVilla
-                        ? 'bg-stone/80 text-navy font-bold shadow-xs'
-                        : 'bg-white group-hover:bg-mist/80 text-ink'
+                        ? 'bg-stone text-navy font-bold'
+                        : 'bg-white group-hover:bg-mist text-ink'
                     }`}
+                    style={{ width: layout.unitColWidth, minWidth: layout.unitColWidth }}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 min-w-0">
                         {isVilla ? (
                           <button
                             type="button"
                             onClick={() => toggleVilla(unit.id)}
-                            className="p-0.5 rounded hover:bg-stone/60 text-navy transition text-xs"
+                            className="p-1 -m-0.5 rounded hover:bg-stone/60 text-navy transition text-sm leading-none shrink-0"
                             title={isVillaCollapsed ? t('calendar.expandVillas') : t('calendar.collapseVillas')}
+                            aria-label={isVillaCollapsed ? t('calendar.expandVillas') : t('calendar.collapseVillas')}
                           >
                             {isVillaCollapsed ? '▸' : '▾'}
                           </button>
                         ) : isChildRoom ? (
-                          <span className="text-muted/60 text-[10px] ps-4">└</span>
+                          <span className="text-muted/60 text-[10px] ps-1 sm:ps-4 shrink-0">└</span>
                         ) : null}
 
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 min-w-0">
                             <span
                               className={`w-2 h-2 rounded-full shrink-0 ${todayStatus.color}`}
                               title={todayStatus.title}
                             />
-                            <span className={`truncate text-xs ${isVilla ? 'font-black text-navy' : 'font-medium'}`}>
+                            <span
+                              title={unit.name}
+                              className={`text-[11px] sm:text-xs ${
+                                isPhone ? 'whitespace-normal leading-tight line-clamp-2 break-words' : 'truncate'
+                              } ${isVilla ? 'font-black text-navy' : 'font-medium'}`}
+                            >
                               {unit.name}
                             </span>
                           </div>
-                          <div className="text-[10px] text-muted font-mono ps-3">
+                          <div className="hidden sm:block text-[10px] text-muted font-mono ps-3 truncate">
                             {unit.default_rate && Number(unit.default_rate) > 0
                               ? formatIDR(Number(unit.default_rate))
                               : isVilla
@@ -329,7 +373,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                       </div>
 
                       {isVilla && (
-                        <span className="text-[10px] bg-gold/15 text-gold-text px-1.5 py-0.2 rounded font-semibold shrink-0">
+                        <span className="hidden md:inline text-[10px] bg-gold/15 text-gold-text px-1.5 py-0.5 rounded font-semibold shrink-0">
                           {unit.active ? (
                             `${units.filter((u) => u.parent_id === unit.id).length || 4} Kamar`
                           ) : (
@@ -338,8 +382,8 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         </span>
                       )}
                       {!isVilla && !unit.active && (
-                        <span className="text-[9px] bg-amber-50 text-amber-800 border border-amber-300 px-1 py-0.2 rounded font-semibold shrink-0">
-                          {lang === 'ar' ? 'صيانة' : 'Maintenance'}
+                        <span className="text-[9px] bg-amber-50 text-amber-800 border border-amber-300 px-1 py-0.5 rounded font-semibold shrink-0">
+                          {lang === 'ar' ? 'صيانة' : 'Maint.'}
                         </span>
                       )}
                     </div>
@@ -406,14 +450,15 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                             navigate(`/bookings/new?unit=${unit.id}&from=${day}`);
                           }
                         }}
-                        className={`p-0 h-11 border-e border-line relative text-center cursor-pointer transition-colors ${
+                        className={`p-0 border-e border-line relative text-center cursor-pointer transition-colors ${
                           hasDivider ? 'border-t-4 border-navy/30' : ''
                         } ${
                           isCurrentToday ? 'bg-gold/10' : isWeekend ? 'bg-stone/15' : ''
-                        }`}
+                        } ${dayIndex === 0 || day.endsWith('-01') ? 'border-s-2 border-s-navy/20' : ''}`}
+                        style={{ height: layout.rowHeight }}
                       >
-                        {/* Empty Cell Hover Indicator */}
-                        {!matchingItem && (
+                        {/* Empty Cell Hover Indicator (mouse devices only) */}
+                        {!matchingItem && hoverCapable && (
                           <div className="absolute inset-0 opacity-0 hover:opacity-100 flex items-center justify-center text-[10px] text-muted font-bold transition-opacity">
                             +
                           </div>
@@ -431,6 +476,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               }
                             }}
                             onMouseEnter={(e) => {
+                              if (!hoverCapable) return;
                               setHoveredData({
                                 item: matchingItem,
                                 unitName: unit.name,
@@ -454,7 +500,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 : barColor,
                               width: `calc(${barSpan * 100}% - 3px)`,
                             }}
-                            className={`absolute top-1 bottom-1 start-0.5 z-10 rounded-md px-2 flex items-center justify-start text-[11px] font-semibold transition-all hover:brightness-110 shadow-xs border ${
+                            className={`absolute top-1 bottom-1 start-0.5 z-10 rounded-md px-1 sm:px-2 flex items-center justify-start text-[11px] font-semibold transition-all hover:brightness-110 active:brightness-95 shadow-xs border overflow-hidden ${
                               isVillaPattern
                                 ? 'text-gold-text border-gold/40 border-dashed bg-[repeating-linear-gradient(45deg,transparent,transparent_5px,rgba(212,160,23,0.12)_5px,rgba(212,160,23,0.12)_10px)]'
                                 : isVillaBlockPattern
@@ -491,7 +537,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 </div>
 
                                 {/* Financial status pill */}
-                                {barSpan >= 2 && matchingItem.bookings.balance !== undefined && (
+                                {barSpan >= (isPhone ? 3 : 2) && matchingItem.bookings.balance !== undefined && (
                                   <span
                                     className={`shrink-0 text-[9px] font-bold px-1 py-0.2 rounded font-mono ${
                                       Number(matchingItem.bookings.balance) > 0
@@ -672,9 +718,9 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
         {selectedBooking && (
           <div className="space-y-4 text-start text-xs">
             {/* Header info */}
-            <div className="p-3 bg-stone/30 rounded-lg border border-line flex items-start justify-between">
-              <div>
-                <h3 className="text-base font-black text-navy">
+            <div className="p-3 bg-stone/30 rounded-lg border border-line flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-navy break-words">
                   {selectedBooking.guests?.full_name || selectedBooking.notes || t('booking.unassignedGuest')}
                 </h3>
                 <div className="font-mono text-xs text-muted mt-0.5">
@@ -687,7 +733,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
             </div>
 
             {/* Grid Stay & Financial Info */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Stay Info */}
               <div className="p-3 bg-white rounded-lg border border-line space-y-1.5">
                 <div className="font-bold text-navy text-[11px] uppercase border-b border-line pb-1">
@@ -759,8 +805,8 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
             </div>
 
             {/* Quick Action Buttons */}
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line">
-              <div className="flex items-center gap-2">
+            <div className="pt-3 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 border-t border-line pb-[env(safe-area-inset-bottom)]">
+              <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:[&>button]:flex-none [&>button]:min-h-10">
                 {selectedBooking.status === 'confirmed' && (
                   <Button
                     variant="primary"
@@ -798,6 +844,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 variant="secondary"
                 size="sm"
                 onClick={() => setIsQuickModalOpen(false)}
+                className="min-h-10"
               >
                 {t('common.close')}
               </Button>
