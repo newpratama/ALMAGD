@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { formatDateHuman, todayISO } from '../../lib/dates';
 import { formatIDR } from '../../lib/money';
 import { formatNationalityDisplay } from '../../lib/nationalities';
+import { resolveCancelledFinancialState } from '../../lib/bookingHelpers';
 
 export interface BookingReceiptProps {
   booking: BookingOverview;
@@ -40,8 +41,12 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
   const totalAmount = Number(booking.total_amount || 0);
   const paidAmount = Number(booking.paid || 0);
   const balance = Number(booking.balance || 0);
-  const isPaidInFull = balance <= 0 && paidAmount > 0;
-  const isRefundDue = balance < 0 || (booking.status === 'cancelled' && paidAmount > 0);
+  const cancelFin = resolveCancelledFinancialState(booking);
+  const isNonRefundableFee = cancelFin.isCancelledOrNoShow && cancelFin.isNonRefundableSettled;
+  const isPaidInFull = !cancelFin.isCancelledOrNoShow && balance <= 0 && paidAmount > 0;
+  const isRefundDue = cancelFin.isCancelledOrNoShow
+    ? cancelFin.refundDueAmount > 0
+    : balance < 0;
 
   const issueDate = formatDateHuman(todayISO(), lang);
 
@@ -306,7 +311,11 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
         <div className="bg-stone/30 border-t-2 border-line p-4 flex flex-col sm:flex-row print:flex-row items-end sm:items-center print:items-center justify-between gap-4 text-xs print-avoid-break">
           <div className="flex items-center gap-2">
             <span className="font-bold text-navy">{t('common.status')}:</span>
-            {isPaidInFull ? (
+            {isNonRefundableFee ? (
+              <span className="bg-rose-700 text-white px-3 py-1 rounded-md font-bold uppercase tracking-wider text-[11px] shadow-xs">
+                🔒 {t('paymentStatus.non_refundable')}
+              </span>
+            ) : isPaidInFull ? (
               <span className="bg-emerald-600 text-white px-3 py-1 rounded-md font-bold uppercase tracking-wider text-[11px] shadow-xs">
                 ✓ {t('booking.receiptPaidInFull')}
               </span>

@@ -21,6 +21,8 @@ import {
   getInitialBookingPricingState,
   isOtaCommissionableSource,
   isOtaSource,
+  resolveEnforcedBookingDueDate,
+  resolveEnforcedPaymentDate,
   validateBookingAmounts,
   validateOtaReference,
 } from '../../lib/bookingHelpers';
@@ -126,10 +128,12 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     initialBooking?.ota_reference || preselectedOtaRef || ''
   );
   const [dueDate, setDueDate] = useState<string>(
-    initialBooking?.due_date ||
-      (preselectedSource && isOtaSource(preselectedSource)
-        ? preselectedFrom || todayISO()
-        : todayISO())
+    initialBooking && isOtaSource(initialBooking.source_code)
+      ? initialBooking.check_in
+      : initialBooking?.due_date ||
+          (preselectedSource && isOtaSource(preselectedSource)
+            ? preselectedFrom || todayISO()
+            : todayISO())
   );
   const [notes, setNotes] = useState<string>(initialBooking?.notes || '');
 
@@ -358,10 +362,13 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       if (hasFirstPayment) setPaymentAmount(restoredAmount);
     }
 
+    if (isOtaSource(val)) {
+      setDueDate(checkIn);
+    }
+
     if (!isEdit) {
       if (isOtaSource(val)) {
         setPaymentMethod('app');
-        setDueDate(checkIn);
         if (otaReference) setPaymentRef(otaReference);
       } else if (paymentMethod === 'app') {
         setPaymentMethod('cash');
@@ -403,7 +410,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           source_code: sourceCode,
           ota_reference: sourceCode !== 'walk_in' ? otaReference.trim() || null : null,
           total_amount: totalAmount,
-          due_date: dueDate || null,
+          due_date: resolveEnforcedBookingDueDate({
+            sourceCode,
+            checkIn,
+            requestedDueDate: dueDate,
+          }),
           notes: finalNotes,
         };
         const updated = await updateBookingMutation.mutateAsync({
@@ -456,7 +467,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             source_code: sourceCode,
             ota_reference: sourceCode !== 'walk_in' ? otaReference.trim() || null : null,
             total_amount: unitTotal,
-            due_date: dueDate || null,
+            due_date: resolveEnforcedBookingDueDate({
+              sourceCode,
+              checkIn,
+              requestedDueDate: dueDate,
+            }),
             notes: unitNotes,
             status: 'confirmed',
           };
@@ -466,7 +481,11 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               ? {
                   amount: unitPay,
                   method: effectivePaymentMethod,
-                  paid_on: checkIn,
+                  paid_on: resolveEnforcedPaymentDate({
+                    method: effectivePaymentMethod,
+                    bookingCheckIn: checkIn,
+                    requestedPaidOn: checkIn,
+                  }),
                   reference:
                     paymentRef.trim() ||
                     (isOta && otaReference.trim() ? otaReference.trim() : undefined),
@@ -953,9 +972,18 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               <Field label={t('booking.dueDate')}>
                 <Input
                   type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  value={isOta ? checkIn : dueDate}
+                  disabled={isOta}
+                  className={isOta ? 'bg-stone/50 text-muted cursor-not-allowed' : undefined}
+                  onChange={(e) => {
+                    if (!isOta) setDueDate(e.target.value);
+                  }}
                 />
+                {isOta && (
+                  <p className="mt-1 text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2 py-1 leading-snug">
+                    🔒 {t('booking.otaDateLockedToCheckIn')}
+                  </p>
+                )}
               </Field>
             )}
           </div>

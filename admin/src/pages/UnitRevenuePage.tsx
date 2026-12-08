@@ -169,7 +169,7 @@ export const UnitRevenuePage: React.FC = () => {
 
       for (const p of payments) {
         const b = (p as any).bookings;
-        if (!b?.unit_id || b.status === 'cancelled') continue;
+        if (!b?.unit_id) continue;
         const parentId = subToParent.get(b.unit_id);
         if (parentId && unitMetrics.has(parentId)) {
           unitMetrics.get(parentId)!.paid += Number(p.amount || 0);

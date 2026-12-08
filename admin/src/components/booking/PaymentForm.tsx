@@ -2,7 +2,11 @@ import React, { useState, useRef } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import type { Payment, PaymentInsert, PaymentUpdate } from '../../api/payments';
 import { todayISO } from '../../lib/dates';
-import { calculateOverpaymentExcess } from '../../lib/bookingHelpers';
+import {
+  calculateOverpaymentExcess,
+  isAppPaymentDateLocked,
+  resolveEnforcedPaymentDate,
+} from '../../lib/bookingHelpers';
 import { formatIDRWithCommas } from '../../lib/money';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
 import { Field } from '../ui/Field';
@@ -20,6 +24,7 @@ export interface PaymentSubmitOptions {
 export interface PaymentFormProps {
   bookingId: string;
   bookingCode?: string | null;
+  bookingCheckIn?: string | null;
   bookingTotalAmount?: number;
   currentPaidAmount?: number;
   defaultOtaRef?: string | null;
@@ -35,6 +40,7 @@ export interface PaymentFormProps {
 export const PaymentForm: React.FC<PaymentFormProps> = ({
   bookingId,
   bookingCode,
+  bookingCheckIn,
   bookingTotalAmount,
   currentPaidAmount,
   defaultOtaRef,
@@ -70,7 +76,14 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [isRefund, setIsRefund] = useState(initialIsRefund);
   const [amount, setAmount] = useState<number>(initialAmount > 0 ? initialAmount : 500000);
   const [method, setMethod] = useState<MethodType>(initialMethod);
-  const [paidOn, setPaidOn] = useState<string>(initialPayment?.paid_on || defaultPaidOn || todayISO());
+  const [paidOn, setPaidOn] = useState<string>(() =>
+    resolveEnforcedPaymentDate({
+      method: initialMethod,
+      bookingCheckIn,
+      requestedPaidOn: initialPayment?.paid_on || defaultPaidOn || todayISO(),
+      fallbackDate: todayISO(),
+    })
+  );
   const [reference, setReference] = useState<string>(
     initialPayment?.reference || (!isEdit ? computeDefaultRef(initialMethod) : '')
   );
@@ -78,6 +91,9 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [amountError, setAmountError] = useState<string | null>(null);
   const [paidOnError, setPaidOnError] = useState<string | null>(null);
   const [addOverpaymentToTotal, setAddOverpaymentToTotal] = useState<boolean>(!isEdit);
+
+  const isDateLocked = isAppPaymentDateLocked(method, bookingCheckIn);
+  const effectivePaidOn = isDateLocked && bookingCheckIn ? bookingCheckIn : paidOn;
 
   const overpaymentExcess = calculateOverpaymentExcess({
     bookingTotalAmount,
@@ -88,7 +104,15 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   });
 
   const handleMethodChange = (newMethod: MethodType) => {
+    const wasLocked = isAppPaymentDateLocked(method, bookingCheckIn);
+    const nextLocked = isAppPaymentDateLocked(newMethod, bookingCheckIn);
     setMethod(newMethod);
+    if (nextLocked && bookingCheckIn) {
+      setPaidOn(bookingCheckIn);
+      if (paidOnError) setPaidOnError(null);
+    } else if (wasLocked && !nextLocked && !isEdit) {
+      setPaidOn(todayISO());
+    }
     if (!isEdit) {
       if (newMethod === 'app') {
         setReference(defaultOtaRef || (bookingCode ? `APP-${bookingCode}` : ''));
@@ -115,9 +139,15 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       setAmountError(t('validation.fieldRequired', { field: t('booking.amount') }));
     }
 
-    if (!paidOn) {
-      missingFields.push(t('booking.dueDate'));
-      setPaidOnError(t('validation.fieldRequired', { field: t('booking.dueDate') }));
+    const finalPaidOn = resolveEnforcedPaymentDate({
+      method,
+      bookingCheckIn,
+      requestedPaidOn: effectivePaidOn,
+    });
+
+    if (!finalPaidOn) {
+      missingFields.push(t('booking.paymentDate'));
+      setPaidOnError(t('validation.fieldRequired', { field: t('booking.paymentDate') }));
     }
 
     if (missingFields.length > 0) {
@@ -136,7 +166,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       const payload: PaymentUpdate = {
         amount: finalAmount,
         method,
-        paid_on: paidOn,
+        paid_on: finalPaidOn,
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
@@ -146,7 +176,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         booking_id: bookingId,
         amount: finalAmount,
         method,
-        paid_on: paidOn,
+        paid_on: finalPaidOn,
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
@@ -246,16 +276,25 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label={t('booking.dueDate')} required error={paidOnError || undefined}>
+        <Field label={t('booking.paymentDate')} required error={paidOnError || undefined}>
           <Input
             type="date"
             error={Boolean(paidOnError)}
-            value={paidOn}
+            value={effectivePaidOn}
+            disabled={isDateLocked}
+            className={isDateLocked ? 'bg-stone/50 text-muted cursor-not-allowed' : undefined}
             onChange={(e) => {
-              setPaidOn(e.target.value);
-              if (paidOnError) setPaidOnError(null);
+              if (!isDateLocked) {
+                setPaidOn(e.target.value);
+                if (paidOnError) setPaidOnError(null);
+              }
             }}
           />
+          {isDateLocked && (
+            <p className="mt-1 text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2 py-1 leading-snug">
+              🔒 {t('booking.otaDateLockedToCheckIn')}
+            </p>
+          )}
         </Field>
 
         <Field

@@ -20,6 +20,53 @@ export function isOtaCommissionableSource(sourceCode: string | null | undefined)
   return OTA_COMMISSIONABLE_SOURCES.includes(sourceCode.toLowerCase() as any);
 }
 
+/**
+ * Returns true when a payment's `paid_on` date MUST be locked to the booking's `check_in` date.
+ * Applies strictly to app/OTA collections (`method === 'app'`). Cash, transfer, and other methods
+ * remain freely editable (e.g., cash/transfer walk-in payments or extra cash upgrades at reception).
+ */
+export function isAppPaymentDateLocked(
+  paymentMethod: string | null | undefined,
+  bookingCheckIn?: string | null
+): boolean {
+  return (paymentMethod || '').toLowerCase() === 'app' && Boolean(bookingCheckIn);
+}
+
+/**
+ * Resolves the mandatory `paid_on` date for a payment.
+ * For `method === 'app'` payments, ALWAYS enforces `bookingCheckIn` (arrival date).
+ * For non-app methods (`cash`, `transfer`, `other`), preserves `requestedPaidOn`.
+ */
+export function resolveEnforcedPaymentDate(params: {
+  method: string | null | undefined;
+  bookingCheckIn: string | null | undefined;
+  requestedPaidOn?: string | null;
+  fallbackDate?: string;
+}): string {
+  const { method, bookingCheckIn, requestedPaidOn, fallbackDate = '' } = params;
+  if (isAppPaymentDateLocked(method, bookingCheckIn) && bookingCheckIn) {
+    return bookingCheckIn;
+  }
+  return requestedPaidOn || bookingCheckIn || fallbackDate;
+}
+
+/**
+ * Resolves the mandatory `due_date` for a booking.
+ * For OTA / App bookings (`tiket`, `booking`, `agoda`, `traveloka`), ALWAYS enforces `checkIn`.
+ * For non-OTA bookings (`walk_in`, `other`), preserves `requestedDueDate`.
+ */
+export function resolveEnforcedBookingDueDate(params: {
+  sourceCode: string | null | undefined;
+  checkIn: string | null | undefined;
+  requestedDueDate?: string | null;
+}): string | null {
+  const { sourceCode, checkIn, requestedDueDate } = params;
+  if (isOtaSource(sourceCode) && checkIn) {
+    return checkIn;
+  }
+  return requestedDueDate || null;
+}
+
 export interface InitialBookingPricingState {
   otaEntryMode: OtaEntryMode;
   commissionableInput: number;
@@ -417,4 +464,80 @@ export function allocateMultiUnitAmounts(
   );
 
   return { unitTotals, unitPayments };
+}
+
+export interface CancelledFinancialState {
+  isCancelledOrNoShow: boolean;
+  retainedFee: number;
+  paidAmount: number;
+  refundDueAmount: number;
+  feeBalanceDue: number;
+  hasNonRefundableFee: boolean;
+  isNonRefundableSettled: boolean;
+  effectivePaymentStatus: string;
+}
+
+/**
+ * Resolves the accurate accounting state for a booking, distinguishing between:
+ * - Cancelled & refunded / free (`total_amount = 0, paid <= 0`) -> `'cancelled'`
+ * - Cancelled with money owed back to guest (`paid > total_amount`) -> `'refund_due'`
+ * - Cancelled / No-Show with non-refundable fee retained (`total_amount > 0, paid >= total_amount`) -> `'non_refundable'`
+ * - Cancelled / No-Show with non-refundable fee partially/unpaid (`total_amount > 0, paid < total_amount`) -> `'partial'` / `'unpaid'`
+ */
+export function resolveCancelledFinancialState(booking: {
+  status?: string | null;
+  total_amount?: number | null;
+  paid?: number | null;
+  balance?: number | null;
+  payment_status?: string | null;
+}): CancelledFinancialState {
+  const status = (booking.status || '').toLowerCase();
+  const isCancelledOrNoShow = status === 'cancelled' || status === 'no_show';
+  const retainedFee = Math.max(0, Math.round(Number(booking.total_amount ?? 0)));
+  const paidAmount = Math.round(Number(booking.paid ?? 0));
+  const refundDueAmount = Math.max(0, paidAmount - retainedFee);
+  const feeBalanceDue = Math.max(0, retainedFee - paidAmount);
+
+  if (!isCancelledOrNoShow) {
+    const fallbackStatus =
+      paidAmount >= retainedFee && retainedFee > 0
+        ? 'paid'
+        : paidAmount > 0
+        ? 'partial'
+        : 'unpaid';
+    return {
+      isCancelledOrNoShow: false,
+      retainedFee,
+      paidAmount,
+      refundDueAmount,
+      feeBalanceDue,
+      hasNonRefundableFee: false,
+      isNonRefundableSettled: false,
+      effectivePaymentStatus: booking.payment_status || fallbackStatus,
+    };
+  }
+
+  let effectivePaymentStatus: string;
+  if (refundDueAmount > 0) {
+    effectivePaymentStatus = 'refund_due';
+  } else if (retainedFee > 0 && paidAmount >= retainedFee) {
+    effectivePaymentStatus = 'non_refundable';
+  } else if (retainedFee > 0 && paidAmount > 0) {
+    effectivePaymentStatus = 'partial';
+  } else if (retainedFee > 0) {
+    effectivePaymentStatus = 'unpaid';
+  } else {
+    effectivePaymentStatus = 'cancelled';
+  }
+
+  return {
+    isCancelledOrNoShow: true,
+    retainedFee,
+    paidAmount,
+    refundDueAmount,
+    feeBalanceDue,
+    hasNonRefundableFee: retainedFee > 0,
+    isNonRefundableSettled: retainedFee > 0 && paidAmount >= retainedFee && refundDueAmount === 0,
+    effectivePaymentStatus,
+  };
 }

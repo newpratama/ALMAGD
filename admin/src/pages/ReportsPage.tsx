@@ -25,6 +25,7 @@ import {
   buildPaymentSequenceAndTotals,
   resolveOutsideBookingBalance,
   parseTransferNote,
+  shouldIncludeOutsideBookingRow,
   type OperationalPaymentRecord,
 } from '../lib/operationalReport';
 import { Button } from '../components/ui/Button';
@@ -111,7 +112,7 @@ export interface DailyReportRow {
   guestPhone: string | null;
   bookingCode: string;
   bookingId?: string | null;
-  stayType: 'checkInToday' | 'stayover' | 'outsideTodayStay' | 'vacant';
+  stayType: 'checkInToday' | 'stayover' | 'outsideTodayStay' | 'cancelledFee' | 'vacant';
   isOutsideStay: boolean;
   isVacant: boolean;
   checkIn: string;
@@ -470,6 +471,7 @@ export const ReportsPage: React.FC = () => {
       }
 
       // Any outside payments collected on this date/period for other bookings
+      // (including non-refundable cancellation fees & refund transactions on cancelled/no-show bookings)
       for (const p of paymentsToday) {
         const b = (p as any).bookings;
         if (!b || !b.id || processedInHouseIds.has(b.id)) continue;
@@ -477,9 +479,10 @@ export const ReportsPage: React.FC = () => {
         const payments = paymentsByBooking.get(b.id) || [];
         const todayCollected = payments.reduce((sum, pay) => sum + Number(pay.amount || 0), 0);
 
-        // Skip outside bookings if net collection today is 0, or if cancelled
-        if (todayCollected === 0 || b.status === 'cancelled') continue;
+        // Skip only if there is zero net payment activity across all methods in this period
+        if (!shouldIncludeOutsideBookingRow(payments)) continue;
 
+        const isCancelledOrNoShow = b.status === 'cancelled' || b.status === 'no_show';
         const overview = outsideOverviewMap.get(b.id);
         const totalAmount = Number(overview?.total_amount ?? b.total_amount ?? 0);
         const balance = resolveOutsideBookingBalance({
@@ -499,12 +502,12 @@ export const ReportsPage: React.FC = () => {
           guestPhone: b.guests?.phone || null,
           bookingCode: b.code || '—',
           bookingId: b.id,
-          stayType: 'outsideTodayStay',
+          stayType: isCancelledOrNoShow ? 'cancelledFee' : 'outsideTodayStay',
           isOutsideStay: true,
           isVacant: false,
           checkIn: b.check_in || '—',
           checkOut: b.check_out || '—',
-          nights: Math.max(1, nightsBetween(b.check_in, b.check_out)),
+          nights: isCancelledOrNoShow ? 0 : Math.max(1, nightsBetween(b.check_in, b.check_out)),
           sourceCode: b.source_code || 'walk_in',
           todayCollected,
           payments,
@@ -540,10 +543,14 @@ export const ReportsPage: React.FC = () => {
         }
       }
 
-      const occupiedUnitIds = new Set(rows.filter((r) => !r.isVacant && r.unitId).map((r) => r.unitId));
+      const isActiveOccupancyRow = (r: DailyReportRow) =>
+        !r.isVacant && r.status !== 'cancelled' && r.status !== 'no_show';
+      const occupiedUnitIds = new Set(
+        rows.filter((r) => isActiveOccupancyRow(r) && r.unitId).map((r) => r.unitId)
+      );
 
-      const occupiedVillaCount = rows.filter((r) => !r.isVacant && r.unitKind === 'villa').length;
-      const occupiedRoomCount = rows.filter((r) => !r.isVacant && r.unitKind === 'room').length;
+      const occupiedVillaCount = rows.filter((r) => isActiveOccupancyRow(r) && r.unitKind === 'villa').length;
+      const occupiedRoomCount = rows.filter((r) => isActiveOccupancyRow(r) && r.unitKind === 'room').length;
 
       // --- Compute Unit Performance (Villas & Independent Rooms) ---
       const parentUnitMap = new Map<number, any>();
@@ -728,12 +735,15 @@ export const ReportsPage: React.FC = () => {
     if (!operationalReport) return [];
     let list = operationalReport.rows;
 
+    const includeNonVacantRow = (r: DailyReportRow) =>
+      !r.isVacant && (r.status !== 'cancelled' || r.payments.length > 0);
+
     if (unitViewFilter === 'occupied') {
-      list = list.filter((r) => !r.isVacant && r.status !== 'cancelled');
+      list = list.filter((r) => includeNonVacantRow(r));
     } else if (unitViewFilter === 'occupied_villas') {
-      list = list.filter((r) => !r.isVacant && r.unitKind === 'villa' && r.status !== 'cancelled');
+      list = list.filter((r) => includeNonVacantRow(r) && r.unitKind === 'villa');
     } else if (unitViewFilter === 'occupied_rooms') {
-      list = list.filter((r) => !r.isVacant && r.unitKind === 'room' && r.status !== 'cancelled');
+      list = list.filter((r) => includeNonVacantRow(r) && r.unitKind === 'room');
     }
 
     if (unitSearch.trim()) {
@@ -1265,6 +1275,10 @@ export const ReportsPage: React.FC = () => {
             : t('report.stayTypeCheckInPeriod')
           : r.stayType === 'stayover'
           ? t('report.stayTypeStayover')
+          : r.stayType === 'cancelledFee'
+          ? r.todayCollected < 0
+            ? t('report.stayTypeCancelledRefund')
+            : t('report.stayTypeCancelledFee')
           : t('report.stayTypeOutsideStay');
 
         const channelLabel = getRowPaymentChannelText(r);
@@ -1272,14 +1286,19 @@ export const ReportsPage: React.FC = () => {
           ? t('report.unitVacantBadge')
           : t(`status.${r.status}`);
 
+        const guestSuffix =
+          r.stayType === 'cancelledFee'
+            ? ` (${t('report.cancelledFeeLabel')})`
+            : r.isOutsideStay
+            ? ` (${t('report.outsideStayLabel')})`
+            : '';
+
         if (isAr) {
           return {
             'الوحدة': unitDisplay,
             'نوع الوحدة': unitTypeLabel,
             'نوع الإقامة': stayTypeLabel,
-            'اسم النزيل': r.isVacant
-              ? '—'
-              : r.guestName + (r.isOutsideStay ? ` (${t('report.outsideStayLabel')})` : ''),
+            'اسم النزيل': r.isVacant ? '—' : r.guestName + guestSuffix,
             'الهاتف': r.guestPhone || '—',
             'رمز الحجز': r.bookingCode || '—',
             'المصدر / طريقة الدفع': channelLabel,
@@ -1298,9 +1317,7 @@ export const ReportsPage: React.FC = () => {
           'Unit': unitDisplay,
           'Jenis Unit': unitTypeLabel,
           'Tipe Tamu': stayTypeLabel,
-          'Nama Tamu': r.isVacant
-            ? '—'
-            : r.guestName + (r.isOutsideStay ? ` (${t('report.outsideStayLabel')})` : ''),
+          'Nama Tamu': r.isVacant ? '—' : r.guestName + guestSuffix,
           'Telepon': r.guestPhone || '—',
           'Kode Booking': r.bookingCode || '—',
           'Sumber / Metode': channelLabel,
@@ -2241,7 +2258,11 @@ export const ReportsPage: React.FC = () => {
                           <tr
                             key={r.id}
                             className={`hover:bg-mist/80 transition-colors ${
-                              r.isOutsideStay ? 'bg-amber-50/60' : ''
+                              r.stayType === 'cancelledFee'
+                                ? 'bg-rose-50/50'
+                                : r.isOutsideStay
+                                ? 'bg-amber-50/60'
+                                : ''
                             }`}
                           >
                             {/* 1. Unit */}
@@ -2289,6 +2310,16 @@ export const ReportsPage: React.FC = () => {
                                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-navy/10 text-navy border border-navy/20">
                                   🏠 {t('report.stayTypeStayover')}
                                 </span>
+                              ) : r.stayType === 'cancelledFee' ? (
+                                r.todayCollected < 0 ? (
+                                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                    ↩️ {t('report.stayTypeCancelledRefund')}
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-900 border border-rose-300">
+                                    🔒 {t('report.stayTypeCancelledFee')}
+                                  </span>
+                                )
                               ) : (
                                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                                   📌 {t('report.stayTypeOutsideStay')}
@@ -2302,7 +2333,11 @@ export const ReportsPage: React.FC = () => {
                                 <span className="font-semibold text-ink text-xs">
                                   {r.guestName}
                                 </span>
-                                {r.isOutsideStay && (
+                                {r.stayType === 'cancelledFee' ? (
+                                  <span className="text-[10px] text-rose-800 font-bold bg-rose-100/80 px-1 py-0.2 rounded border border-rose-200">
+                                    ({t('report.cancelledFeeLabel')})
+                                  </span>
+                                ) : r.isOutsideStay && (
                                   <span className="text-[10px] text-amber-800 font-bold bg-amber-100/80 px-1 py-0.2 rounded border border-amber-200">
                                     ({t('report.outsideStayLabel')})
                                   </span>
@@ -2337,9 +2372,11 @@ export const ReportsPage: React.FC = () => {
                                   <span dir="ltr" className="inline-block whitespace-nowrap">
                                     {formatShortDateNumeric(r.checkIn)} ➔ {formatShortDateNumeric(r.checkOut)}
                                   </span>
-                                  <span className="ms-1 text-navy font-sans font-bold text-[11px]">
-                                    ({t('booking.nightsCount', { count: r.nights })})
-                                  </span>
+                                  {r.nights > 0 && (
+                                    <span className="ms-1 text-navy font-sans font-bold text-[11px]">
+                                      ({t('booking.nightsCount', { count: r.nights })})
+                                    </span>
+                                  )}
                                 </span>
                               ) : (
                                 '—'
@@ -2399,16 +2436,22 @@ export const ReportsPage: React.FC = () => {
 
                             {/* 7. Collected Today / In Period */}
                             <td className={`${tdClass} bg-gold/5`}>
-                              {r.todayCollected > 0 ? (
+                              {r.todayCollected !== 0 || r.payments.length > 0 ? (
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-mono text-xs font-black text-emerald-800">
+                                  <span
+                                    className={`font-mono text-xs font-black ${
+                                      r.todayCollected < 0 ? 'text-danger' : 'text-emerald-800'
+                                    }`}
+                                  >
                                     {formatIDR(r.todayCollected)}
                                   </span>
                                   {r.payments.map((p) => (
                                     <span
                                       key={p.id}
                                       className={`text-[9px] font-bold px-1 py-0.2 rounded border ${
-                                        p.method === 'cash'
+                                        Number(p.amount) < 0
+                                          ? 'bg-rose-50 text-rose-700 border-rose-300'
+                                          : p.method === 'cash'
                                           ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                                           : p.method === 'transfer'
                                           ? 'bg-blue-50 text-blue-700 border-blue-300'
@@ -2432,7 +2475,11 @@ export const ReportsPage: React.FC = () => {
                                 <span className="text-[11px] font-mono text-muted">
                                   {formatIDR(r.totalAmount)}
                                 </span>
-                                {r.balance > 0 ? (
+                                {r.stayType === 'cancelledFee' && r.balance === 0 && r.todayCollected > 0 ? (
+                                  <Badge variant="gold" className="text-[9px] py-0 px-1">
+                                    🔒 {t('paymentStatus.non_refundable')}
+                                  </Badge>
+                                ) : r.balance > 0 ? (
                                   <Badge variant="danger" className="text-[9px] py-0 px-1 font-mono">
                                     ⚠️ {formatIDR(r.balance)}
                                   </Badge>

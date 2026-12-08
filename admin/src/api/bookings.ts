@@ -1,7 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { broadcastDataChange } from '../lib/broadcast';
-import { doesGuestNameLookDuplicate } from '../lib/bookingHelpers';
+import {
+  doesGuestNameLookDuplicate,
+  isOtaSource,
+  resolveEnforcedBookingDueDate,
+  resolveEnforcedPaymentDate,
+} from '../lib/bookingHelpers';
 import type { Database } from '../lib/database.types';
 
 export type BookingOverview = Database['public']['Views']['booking_overview']['Row'];
@@ -162,9 +167,18 @@ export async function createBooking(
 ): Promise<{ booking: Booking; paymentError?: Error }> {
   if (!supabase) throw new Error('Supabase not configured');
 
+  const normalizedInput: BookingInsert = {
+    ...input,
+    due_date: resolveEnforcedBookingDueDate({
+      sourceCode: input.source_code,
+      checkIn: input.check_in,
+      requestedDueDate: input.due_date,
+    }),
+  };
+
   const { data: booking, error: bookingErr } = await supabase
     .from('bookings')
-    .insert(input)
+    .insert(normalizedInput)
     .select()
     .single();
 
@@ -173,9 +187,15 @@ export async function createBooking(
   let paymentError: Error | undefined;
 
   if (firstPayment && firstPayment.amount > 0) {
+    const enforcedPaidOn = resolveEnforcedPaymentDate({
+      method: firstPayment.method,
+      bookingCheckIn: booking.check_in,
+      requestedPaidOn: firstPayment.paid_on,
+    });
+
     const { error: pErr } = await supabase.from('payments').insert({
       booking_id: booking.id,
-      paid_on: firstPayment.paid_on || booking.check_in,
+      paid_on: enforcedPaidOn,
       amount: firstPayment.amount,
       method: firstPayment.method,
       reference: firstPayment.reference || null,
@@ -193,15 +213,62 @@ export async function createBooking(
 
 export async function updateBooking(id: string, updates: BookingUpdate): Promise<Booking> {
   if (!supabase) throw new Error('Supabase not configured');
+
+  const normalizedUpdates: BookingUpdate = { ...updates };
+  if (
+    normalizedUpdates.source_code &&
+    isOtaSource(normalizedUpdates.source_code) &&
+    normalizedUpdates.check_in
+  ) {
+    normalizedUpdates.due_date = normalizedUpdates.check_in;
+  }
+
   const { data, error } = await supabase
     .from('bookings')
-    .update(updates)
+    .update(normalizedUpdates)
     .eq('id', id)
     .select()
     .single();
 
   if (error) throw error;
-  return data;
+
+  let finalBooking = data;
+
+  // Enforce OTA due_date === check_in even on partial updates (e.g., check_in-only or source_code-only edits)
+  if (
+    isOtaSource(finalBooking.source_code) &&
+    finalBooking.check_in &&
+    finalBooking.due_date !== finalBooking.check_in
+  ) {
+    const { data: dueSynced } = await supabase
+      .from('bookings')
+      .update({ due_date: finalBooking.check_in })
+      .eq('id', id)
+      .select()
+      .single();
+    if (dueSynced) {
+      finalBooking = dueSynced;
+    }
+  }
+
+  // Keep existing app/OTA payments aligned with the booking's arrival date when check_in or source changes
+  if (
+    (updates.check_in !== undefined || updates.source_code !== undefined) &&
+    finalBooking.check_in
+  ) {
+    const { error: syncErr } = await supabase
+      .from('payments')
+      .update({ paid_on: finalBooking.check_in })
+      .eq('booking_id', finalBooking.id)
+      .eq('method', 'app')
+      .neq('paid_on', finalBooking.check_in);
+
+    if (syncErr) {
+      console.warn('Could not sync app payment dates to updated check_in:', syncErr);
+    }
+  }
+
+  return finalBooking;
 }
 
 export async function deleteBooking(id: string): Promise<void> {
@@ -441,6 +508,7 @@ export function useCreateBooking() {
         method: 'cash' | 'transfer' | 'app' | 'other';
         reference?: string;
         notes?: string;
+        paid_on?: string;
       };
     }) => createBooking(input, firstPayment),
     onSuccess: () => {
@@ -465,6 +533,7 @@ export function useUpdateBooking() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['booking', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['payments', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
       queryClient.invalidateQueries({ queryKey: ['available-units'] });
@@ -473,6 +542,9 @@ export function useUpdateBooking() {
       queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
       queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
       broadcastDataChange('bookings');
+      if (variables.updates.check_in !== undefined || variables.updates.source_code !== undefined) {
+        broadcastDataChange('payments');
+      }
     },
   });
 }

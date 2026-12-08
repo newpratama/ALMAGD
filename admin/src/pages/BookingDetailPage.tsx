@@ -23,7 +23,11 @@ import { BookingReceipt } from '../components/booking/BookingReceipt';
 import { formatDateHuman, formatDateTimeNumeric } from '../lib/dates';
 import { formatIDR, formatIDRWithCommas } from '../lib/money';
 import { friendlyError } from '../lib/errors';
-import { isOtaSource } from '../lib/bookingHelpers';
+import {
+  isOtaSource,
+  resolveCancelledFinancialState,
+  resolveEnforcedPaymentDate,
+} from '../lib/bookingHelpers';
 import { buildBookingWhatsappMessage, buildWhatsappUrl } from '../lib/whatsapp';
 import { broadcastDataChange } from '../lib/broadcast';
 import { setUnitHousekeepingStatus } from '../lib/housekeeping';
@@ -184,11 +188,21 @@ export const BookingDetailPage: React.FC = () => {
     options?: PaymentSubmitOptions
   ) => {
     try {
+      const effectiveMethod = data.method || editingPayment?.method;
+      const enforcedData = {
+        ...data,
+        paid_on: resolveEnforcedPaymentDate({
+          method: effectiveMethod,
+          bookingCheckIn: booking.check_in,
+          requestedPaidOn: data.paid_on,
+        }),
+      };
+
       if (editingPayment) {
-        await updatePayment(editingPayment.id, data as PaymentUpdate);
+        await updatePayment(editingPayment.id, enforcedData as PaymentUpdate);
         setEditingPayment(null);
       } else {
-        await createPayment(data as PaymentInsert);
+        await createPayment(enforcedData as PaymentInsert);
         setIsAddPaymentOpen(false);
       }
 
@@ -299,7 +313,13 @@ export const BookingDetailPage: React.FC = () => {
             </Button>
             <h1 className="text-2xl font-bold font-mono text-navy">{booking.code}</h1>
             <StatusBadge status={booking.status} />
-            <PaymentStatusBadge status={booking.payment_status} />
+            <PaymentStatusBadge
+              status={booking.payment_status}
+              sourceCode={booking.source_code}
+              bookingStatus={booking.status}
+              totalAmount={booking.total_amount}
+              paidAmount={booking.paid}
+            />
             <SourceBadge label={sourceLabel} color={sourceColor} />
           </div>
 
@@ -473,45 +493,62 @@ export const BookingDetailPage: React.FC = () => {
       )}
 
       {/* Financial Overview (Money Card) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          title={t('booking.totalAmount')}
-          value={formatIDR(Number(booking.total_amount || 0))}
-          variant="navy"
-        />
-        <StatCard
-          title={t('booking.paidAmount')}
-          value={formatIDR(Number(booking.paid || 0))}
-          variant="success"
-        />
-        <StatCard
-          title={
-            booking.status === 'cancelled' && Number(booking.paid || 0) > 0
-              ? t('booking.refundDue')
-              : isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0
-              ? t('booking.otaPayoutExpected')
-              : t('booking.balanceAmount')
-          }
-          value={
-            booking.status === 'cancelled'
-              ? Number(booking.paid || 0) > 0
-                ? formatIDR(Number(booking.paid))
-                : '—'
-              : formatIDR(Number(booking.balance || 0))
-          }
-          variant={
-            booking.status === 'cancelled'
-              ? Number(booking.paid || 0) > 0
-                ? 'gold'
-                : 'default'
-              : isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0
-              ? 'navy'
-              : Number(booking.balance || 0) > 0
-              ? 'danger'
-              : 'default'
-          }
-        />
-      </div>
+      {(() => {
+        const cancelFin = resolveCancelledFinancialState(booking);
+        const thirdCardTitle = cancelFin.isCancelledOrNoShow
+          ? cancelFin.refundDueAmount > 0
+            ? t('booking.refundDue')
+            : cancelFin.isNonRefundableSettled
+            ? t('scenarios.nonRefundableRetainedCardTitle')
+            : cancelFin.feeBalanceDue > 0
+            ? t('scenarios.nonRefundablePendingCardTitle')
+            : t('booking.balanceAmount')
+          : isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0
+          ? t('booking.otaPayoutExpected')
+          : t('booking.balanceAmount');
+
+        const thirdCardValue = cancelFin.isCancelledOrNoShow
+          ? cancelFin.refundDueAmount > 0
+            ? formatIDR(cancelFin.refundDueAmount)
+            : cancelFin.isNonRefundableSettled
+            ? formatIDR(cancelFin.retainedFee)
+            : cancelFin.feeBalanceDue > 0
+            ? formatIDR(cancelFin.feeBalanceDue)
+            : '—'
+          : formatIDR(Number(booking.balance || 0));
+
+        const thirdCardVariant = cancelFin.isCancelledOrNoShow
+          ? cancelFin.refundDueAmount > 0 || cancelFin.isNonRefundableSettled
+            ? 'gold'
+            : cancelFin.feeBalanceDue > 0
+            ? 'danger'
+            : 'default'
+          : isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0
+          ? 'navy'
+          : Number(booking.balance || 0) > 0
+          ? 'danger'
+          : 'default';
+
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              title={t('booking.totalAmount')}
+              value={formatIDR(Number(booking.total_amount || 0))}
+              variant="navy"
+            />
+            <StatCard
+              title={t('booking.paidAmount')}
+              value={formatIDR(Number(booking.paid || 0))}
+              variant="success"
+            />
+            <StatCard
+              title={thirdCardTitle}
+              value={thirdCardValue}
+              variant={thirdCardVariant}
+            />
+          </div>
+        );
+      })()}
 
       {/* Booking Details Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -723,6 +760,7 @@ export const BookingDetailPage: React.FC = () => {
         <PaymentForm
           bookingId={bookingId}
           bookingCode={booking.code}
+          bookingCheckIn={booking.check_in}
           bookingTotalAmount={Number(booking.total_amount || 0)}
           currentPaidAmount={Number(booking.paid || 0)}
           defaultOtaRef={booking.ota_reference}
@@ -748,6 +786,7 @@ export const BookingDetailPage: React.FC = () => {
           <PaymentForm
             bookingId={bookingId}
             bookingCode={booking.code}
+            bookingCheckIn={booking.check_in}
             bookingTotalAmount={Number(booking.total_amount || 0)}
             currentPaidAmount={Number(booking.paid || 0)}
             defaultOtaRef={booking.ota_reference}
@@ -778,6 +817,7 @@ export const BookingDetailPage: React.FC = () => {
           onSuccess={() => {
             setIsEditModalOpen(false);
             refetchBooking();
+            refetchPayments();
           }}
           onCancel={() => setIsEditModalOpen(false)}
         />
@@ -827,9 +867,13 @@ export const BookingDetailPage: React.FC = () => {
         onSuccess={() => {
           refetchBooking();
           refetchPayments();
-          queryClient.invalidateQueries({ queryKey: ['today', 'arrivals'] });
-          queryClient.invalidateQueries({ queryKey: ['today', 'departures'] });
-          queryClient.invalidateQueries({ queryKey: ['today', 'in-house'] });
+          queryClient.invalidateQueries({ queryKey: ['today'] });
+          queryClient.invalidateQueries({ queryKey: ['bookings'] });
+          queryClient.invalidateQueries({ queryKey: ['calendar'] });
+          queryClient.invalidateQueries({ queryKey: ['report-daily'] });
+          queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
+          queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
+          queryClient.invalidateQueries({ queryKey: ['unit-revenue-performance'] });
         }}
       />
 
@@ -864,6 +908,7 @@ export const BookingDetailPage: React.FC = () => {
         booking={booking}
         onSuccess={() => {
           refetchBooking();
+          refetchPayments();
           queryClient.invalidateQueries({ queryKey: ['today', 'in-house'] });
           queryClient.invalidateQueries({ queryKey: ['today', 'arrivals'] });
           queryClient.invalidateQueries({ queryKey: ['calendar'] });

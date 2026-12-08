@@ -123,4 +123,26 @@ describe('Reports API integration & Channel Collections', () => {
     expect(resolvedFromPayments).toBe(Math.max(0, Number(overview!.balance || 0)));
     expect(resolvedFromOverview).toBe(0);
   }, 15000);
+
+  it('November 2026 reconciles report_daily and channel collections with zero discrepancy across all methods', async () => {
+    const from = '2026-11-01';
+    const to = '2026-11-30';
+
+    const [daily, collections] = await Promise.all([
+      fetchReportDaily(from, to),
+      fetchReportChannelCollections(from, to),
+    ]);
+
+    const dailyCash = daily.reduce((sum, d) => sum + Number(d.paid_cash || 0), 0);
+    const dailyTransfer = daily.reduce((sum, d) => sum + Number(d.paid_transfer || 0), 0);
+    const dailyApp = daily.reduce((sum, d) => sum + Number(d.paid_app || 0), 0);
+    const dailyOther = daily.reduce((sum, d) => sum + Number(d.paid_other || 0), 0);
+    const dailyTotal = dailyCash + dailyTransfer + dailyApp + dailyOther;
+
+    expect(dailyTotal).toBe(collections.total);
+    expect(dailyCash).toBe(collections.totalsByCategory.cash);
+    expect(dailyTransfer).toBe(collections.totalsByCategory.transfer);
+    expect(dailyApp).toBe(collections.totalsByCategory.app);
+    expect(dailyOther).toBe(collections.totalsByCategory.other);
+  }, 15000);
 });

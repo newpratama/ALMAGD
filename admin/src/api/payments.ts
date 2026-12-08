@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { broadcastDataChange } from '../lib/broadcast';
+import { isAppPaymentDateLocked, resolveEnforcedPaymentDate } from '../lib/bookingHelpers';
 import type { Database } from '../lib/database.types';
 
 export type Payment = Database['public']['Tables']['payments']['Row'];
@@ -22,9 +23,30 @@ export async function fetchPayments(bookingId: string): Promise<Payment[]> {
 
 export async function createPayment(input: PaymentInsert): Promise<Payment> {
   if (!supabase) throw new Error('Supabase not configured');
+
+  let normalizedInput: PaymentInsert = input;
+  if ((input.method || '').toLowerCase() === 'app' && input.booking_id) {
+    const { data: booking } = await supabase
+      .from('bookings')
+      .select('check_in')
+      .eq('id', input.booking_id)
+      .single();
+
+    if (booking?.check_in) {
+      normalizedInput = {
+        ...input,
+        paid_on: resolveEnforcedPaymentDate({
+          method: input.method,
+          bookingCheckIn: booking.check_in,
+          requestedPaidOn: input.paid_on,
+        }),
+      };
+    }
+  }
+
   const { data, error } = await supabase
     .from('payments')
-    .insert(input)
+    .insert(normalizedInput)
     .select()
     .single();
 
@@ -34,9 +56,30 @@ export async function createPayment(input: PaymentInsert): Promise<Payment> {
 
 export async function updatePayment(id: string, updates: PaymentUpdate): Promise<Payment> {
   if (!supabase) throw new Error('Supabase not configured');
+
+  let normalizedUpdates: PaymentUpdate = updates;
+  if (updates.method !== undefined || updates.paid_on !== undefined) {
+    const { data: existing } = await supabase
+      .from('payments')
+      .select('method, booking_id, bookings(check_in)')
+      .eq('id', id)
+      .single();
+
+    if (existing) {
+      const effectiveMethod = updates.method ?? existing.method;
+      const bookingCheckIn = (existing.bookings as { check_in?: string | null } | null)?.check_in;
+      if (isAppPaymentDateLocked(effectiveMethod, bookingCheckIn) && bookingCheckIn) {
+        normalizedUpdates = {
+          ...updates,
+          paid_on: bookingCheckIn,
+        };
+      }
+    }
+  }
+
   const { data, error } = await supabase
     .from('payments')
-    .update(updates)
+    .update(normalizedUpdates)
     .eq('id', id)
     .select()
     .single();

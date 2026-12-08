@@ -51,7 +51,6 @@ async function fetchDbBookingsForReconciliation(
       'id, code, guest_name, unit_name, check_in, check_out, source_code, ota_reference, total_amount, paid, status'
     )
     .eq('source_code', channel)
-    .neq('status', 'cancelled')
     .gte('check_in', queryFrom)
     .lte('check_in', queryTo)
     .order('check_in', { ascending: true })

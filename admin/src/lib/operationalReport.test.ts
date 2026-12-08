@@ -4,6 +4,7 @@ import {
   buildPaymentSequenceAndTotals,
   resolveOutsideBookingBalance,
   parseTransferNote,
+  shouldIncludeOutsideBookingRow,
 } from './operationalReport';
 
 describe('operationalReport helpers', () => {
@@ -138,5 +139,32 @@ describe('operationalReport helpers', () => {
     ).toEqual({ transferFromUnit: 'Villa 2', transferBookingCode: 'B00101' });
 
     expect(parseTransferNote(null)).toEqual({ transferFromUnit: null, transferBookingCode: null });
+  });
+
+  it('shouldIncludeOutsideBookingRow keeps non-refundable cancellation fees & cross-method refunds, skips zero-net same-method pairs', () => {
+    // Non-refundable cancellation fee like B0127 (+229,059 app) -> included
+    expect(shouldIncludeOutsideBookingRow([{ amount: 229059, method: 'app' }])).toBe(true);
+
+    // Negative refund on a single day -> included so daily report reconciles
+    expect(shouldIncludeOutsideBookingRow([{ amount: -500000, method: 'cash' }])).toBe(true);
+
+    // Paid & refunded same method in same period -> net 0 -> skipped
+    expect(
+      shouldIncludeOutsideBookingRow([
+        { amount: 500000, method: 'cash' },
+        { amount: -500000, method: 'cash' },
+      ])
+    ).toBe(false);
+
+    // Paid cash, refunded transfer in same period -> net 0 overall, non-zero per method -> included
+    expect(
+      shouldIncludeOutsideBookingRow([
+        { amount: 500000, method: 'cash' },
+        { amount: -500000, method: 'transfer' },
+      ])
+    ).toBe(true);
+
+    // No payments -> skipped
+    expect(shouldIncludeOutsideBookingRow([])).toBe(false);
   });
 });

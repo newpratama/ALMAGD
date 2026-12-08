@@ -107,3 +107,28 @@ export function parseTransferNote(notes: string | null | undefined): {
   }
   return { transferFromUnit: null, transferBookingCode: null };
 }
+
+/**
+ * Determines whether a non-in-house booking (including a cancelled/no-show booking
+ * with a non-refundable cancellation fee or refund transaction) must be included
+ * in the operational & collection report so that period cash/transfer/app totals
+ * ALWAYS reconcile with zero discrepancy against `report_daily` and channel collections.
+ */
+export function shouldIncludeOutsideBookingRow(
+  payments: ReadonlyArray<{ amount: number | null | undefined; method?: string | null }>
+): boolean {
+  if (!payments || payments.length === 0) return false;
+  let netTotal = 0;
+  const byMethod = new Map<string, number>();
+  for (const p of payments) {
+    const amt = Number(p.amount || 0);
+    netTotal += amt;
+    const m = (p.method || 'other').toLowerCase();
+    byMethod.set(m, (byMethod.get(m) || 0) + amt);
+  }
+  if (netTotal !== 0) return true;
+  for (const methodNet of byMethod.values()) {
+    if (methodNet !== 0) return true;
+  }
+  return false;
+}

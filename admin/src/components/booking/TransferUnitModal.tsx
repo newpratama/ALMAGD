@@ -11,6 +11,10 @@ import { todayISO, nightsBetween, addDaysISO, formatDateHuman } from '../../lib/
 import { updateBooking, createBooking, type BookingOverview, type BookingInsert } from '../../api/bookings';
 import { fetchAvailableUnits, useUnits, type Unit } from '../../api/units';
 import { fetchPayments, createPayment, updatePayment, deletePayment } from '../../api/payments';
+import {
+  resolveEnforcedBookingDueDate,
+  resolveEnforcedPaymentDate,
+} from '../../lib/bookingHelpers';
 import { friendlyError } from '../../lib/errors';
 import { formatMissingFieldsMessage } from '../../lib/validation';
 import { useToast } from '../ui/Toast';
@@ -249,6 +253,11 @@ export const TransferUnitModal: React.FC<TransferUnitModalProps> = ({
           check_out: checkOut,
           guest_id: booking.guest_id || null,
           source_code: booking.source_code || 'walk_in',
+          due_date: resolveEnforcedBookingDueDate({
+            sourceCode: booking.source_code || 'walk_in',
+            checkIn: transferDate,
+            requestedDueDate: booking.due_date,
+          }),
           status: 'checked_in',
           adults: booking.adults || 1,
           children: booking.children || 0,
@@ -287,31 +296,43 @@ export const TransferUnitModal: React.FC<TransferUnitModalProps> = ({
               }`,
             });
 
-            // Create transferred portion in new booking with REAL paid_on and REAL method!
+            // Create transferred portion in new booking with REAL paid_on (or check_in for app payments) and REAL method!
+            const transferredPaidOn = resolveEnforcedPaymentDate({
+              method: realMethod,
+              bookingCheckIn: newBooking.check_in,
+              requestedPaidOn: realPaidOn,
+              fallbackDate: today,
+            });
             await createPayment({
               booking_id: newBooking.id,
-              paid_on: realPaidOn,
+              paid_on: transferredPaidOn,
               amount: transferredAmount,
               method: realMethod,
               reference: booking.code,
               notes: `${
                 lang === 'ar'
-                  ? `دفعة مسددة مسبقاً في ${booking.unit_name} (${booking.code}) بتاريخ ${realPaidOn} (نقل وحدة)`
-                  : `Pembayaran di ${booking.unit_name} (${booking.code}) tgl ${realPaidOn}`
+                  ? `دفعة مسددة مسبقاً في ${booking.unit_name} (${booking.code}) بتاريخ ${transferredPaidOn} (نقل وحدة)`
+                  : `Pembayaran di ${booking.unit_name} (${booking.code}) tgl ${transferredPaidOn}`
               }`,
             });
           } else {
             // First unit is already fully covered: this entire payment belongs to the new unit!
+            const transferredPaidOn = resolveEnforcedPaymentDate({
+              method: realMethod,
+              bookingCheckIn: newBooking.check_in,
+              requestedPaidOn: realPaidOn,
+              fallbackDate: today,
+            });
             await createPayment({
               booking_id: newBooking.id,
-              paid_on: realPaidOn,
+              paid_on: transferredPaidOn,
               amount: pAmount,
               method: realMethod,
               reference: booking.code,
               notes: `${
                 lang === 'ar'
-                  ? `دفعة مسددة مسبقاً في ${booking.unit_name} (${booking.code}) بتاريخ ${realPaidOn} (نقل وحدة)`
-                  : `Pembayaran di ${booking.unit_name} (${booking.code}) tgl ${realPaidOn}`
+                  ? `دفعة مسددة مسبقاً في ${booking.unit_name} (${booking.code}) بتاريخ ${transferredPaidOn} (نقل وحدة)`
+                  : `Pembayaran di ${booking.unit_name} (${booking.code}) tgl ${transferredPaidOn}`
               }`,
             });
             await deletePayment(p.id);

@@ -12,7 +12,7 @@ import { createPayment } from '../../api/payments';
 import { setUnitHousekeepingStatus } from '../../lib/housekeeping';
 import { friendlyError } from '../../lib/errors';
 import { useToast } from '../ui/Toast';
-import { isOtaSource } from '../../lib/bookingHelpers';
+import { isOtaSource, resolveEnforcedPaymentDate } from '../../lib/bookingHelpers';
 
 export interface EarlyCheckoutModalProps {
   isOpen: boolean;
@@ -113,7 +113,12 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
           booking_id: booking.id,
           amount: -refundAmount,
           method: refundMethod,
-          paid_on: today,
+          paid_on: resolveEnforcedPaymentDate({
+            method: refundMethod,
+            bookingCheckIn: booking.check_in,
+            requestedPaidOn: today,
+            fallbackDate: today,
+          }),
           notes:
             refundMethod === 'app'
               ? `${t('scenarios.otaRefundNote', { source: sourceName })}`

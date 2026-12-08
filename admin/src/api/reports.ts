@@ -65,7 +65,7 @@ export async function fetchReportChannelCollections(from: string, to: string): P
   if (!supabase) throw new Error('Supabase not configured');
   const { data, error } = await supabase
     .from('payments')
-    .select('amount, method, paid_on, booking_id, bookings(id, source_code, check_in, check_out)')
+    .select('amount, method, paid_on, booking_id, bookings(id, source_code, check_in, check_out, status)')
     .gte('paid_on', from)
     .lte('paid_on', to);
 
@@ -73,8 +73,9 @@ export async function fetchReportChannelCollections(from: string, to: string): P
 
   const normalized = (data || []).map((p) => {
     const b = p.bookings as any;
+    const isCancelledOrNoShow = b?.status === 'cancelled' || b?.status === 'no_show';
     const nights =
-      b?.check_in && b?.check_out
+      !isCancelledOrNoShow && b?.check_in && b?.check_out
         ? Math.max(1, nightsBetween(b.check_in, b.check_out))
         : 0;
     return {

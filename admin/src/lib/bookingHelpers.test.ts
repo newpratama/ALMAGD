@@ -6,8 +6,12 @@ import {
   doesGuestNameLookDuplicate,
   getInitialBookingPricingState,
   hasUnitHierarchyConflict,
+  isAppPaymentDateLocked,
   isEligibleForAutoCheckout,
   isOtaCommissionableSource,
+  resolveCancelledFinancialState,
+  resolveEnforcedBookingDueDate,
+  resolveEnforcedPaymentDate,
   validateBookingAmounts,
   validateOtaReference,
 } from './bookingHelpers';
@@ -336,5 +340,149 @@ describe('bookingHelpers error-prevention utilities', () => {
     expect(hasUnitHierarchyConflict({ id: 2, parent_id: 1 }, { id: 1, parent_id: null })).toBe(true);
     expect(hasUnitHierarchyConflict({ id: 2, parent_id: 1 }, { id: 3, parent_id: 1 })).toBe(false);
     expect(hasUnitHierarchyConflict({ id: 1, parent_id: null }, { id: 10, parent_id: null })).toBe(false);
+  });
+
+  it('resolves cancelled & no-show financial states cleanly (non-refundable fee vs refund due vs free cancel)', () => {
+    // Non-refundable OTA cancellation compensation (like B0127: 229,059 paid & retained)
+    expect(
+      resolveCancelledFinancialState({
+        status: 'cancelled',
+        total_amount: 229059,
+        paid: 229059,
+        balance: 0,
+        payment_status: 'refund_due',
+      })
+    ).toEqual({
+      isCancelledOrNoShow: true,
+      retainedFee: 229059,
+      paidAmount: 229059,
+      refundDueAmount: 0,
+      feeBalanceDue: 0,
+      hasNonRefundableFee: true,
+      isNonRefundableSettled: true,
+      effectivePaymentStatus: 'non_refundable',
+    });
+
+    // Cancelled with money owed back to guest (total_amount = 0, paid = 500,000)
+    expect(
+      resolveCancelledFinancialState({
+        status: 'cancelled',
+        total_amount: 0,
+        paid: 500000,
+        balance: -500000,
+        payment_status: 'refund_due',
+      })
+    ).toMatchObject({
+      isCancelledOrNoShow: true,
+      refundDueAmount: 500000,
+      isNonRefundableSettled: false,
+      effectivePaymentStatus: 'refund_due',
+    });
+
+    // Free / fully refunded cancellation (total_amount = 0, paid = 0)
+    expect(
+      resolveCancelledFinancialState({
+        status: 'cancelled',
+        total_amount: 0,
+        paid: 0,
+        balance: 0,
+        payment_status: 'cancelled',
+      })
+    ).toMatchObject({
+      isCancelledOrNoShow: true,
+      refundDueAmount: 0,
+      feeBalanceDue: 0,
+      isNonRefundableSettled: false,
+      effectivePaymentStatus: 'cancelled',
+    });
+
+    // Partial refund not yet issued (total_amount = 200k retained fee, paid = 500k -> 300k refund due)
+    expect(
+      resolveCancelledFinancialState({
+        status: 'cancelled',
+        total_amount: 200000,
+        paid: 500000,
+      })
+    ).toMatchObject({
+      retainedFee: 200000,
+      refundDueAmount: 300000,
+      effectivePaymentStatus: 'refund_due',
+    });
+
+    // Unpaid non-refundable cancellation fee (total_amount = 229,059, paid = 0)
+    expect(
+      resolveCancelledFinancialState({
+        status: 'cancelled',
+        total_amount: 229059,
+        paid: 0,
+      })
+    ).toMatchObject({
+      retainedFee: 229059,
+      feeBalanceDue: 229059,
+      isNonRefundableSettled: false,
+      effectivePaymentStatus: 'unpaid',
+    });
+  });
+
+  it('enforces mandatory check-in date for OTA bookings and app payments only', () => {
+    // App payment method is strictly locked to booking check_in
+    expect(isAppPaymentDateLocked('app', '2026-12-12')).toBe(true);
+    expect(isAppPaymentDateLocked('APP', '2026-12-12')).toBe(true);
+    expect(isAppPaymentDateLocked('app', null)).toBe(false);
+    expect(isAppPaymentDateLocked('cash', '2026-12-12')).toBe(false);
+    expect(isAppPaymentDateLocked('transfer', '2026-12-12')).toBe(false);
+    expect(isAppPaymentDateLocked('other', '2026-12-12')).toBe(false);
+
+    // App payments always override requested date (e.g. booking creation day 2026-12-07) with check_in (2026-12-12)
+    expect(
+      resolveEnforcedPaymentDate({
+        method: 'app',
+        bookingCheckIn: '2026-12-12',
+        requestedPaidOn: '2026-12-07',
+      })
+    ).toBe('2026-12-12');
+
+    // Cash and transfer payments preserve their real collection date (e.g. walk-in deposit or reception upgrade)
+    expect(
+      resolveEnforcedPaymentDate({
+        method: 'cash',
+        bookingCheckIn: '2026-12-12',
+        requestedPaidOn: '2026-12-07',
+      })
+    ).toBe('2026-12-07');
+    expect(
+      resolveEnforcedPaymentDate({
+        method: 'transfer',
+        bookingCheckIn: '2026-12-12',
+        requestedPaidOn: '2026-12-07',
+      })
+    ).toBe('2026-12-07');
+
+    // OTA due_date is strictly forced to check_in across all 4 OTA channels
+    for (const ota of ['booking', 'tiket', 'agoda', 'traveloka']) {
+      expect(
+        resolveEnforcedBookingDueDate({
+          sourceCode: ota,
+          checkIn: '2026-12-12',
+          requestedDueDate: '2026-12-07',
+        })
+      ).toBe('2026-12-12');
+    }
+
+    // Non-OTA due_date remains freely editable
+    expect(
+      resolveEnforcedBookingDueDate({
+        sourceCode: 'walk_in',
+        checkIn: '2026-12-12',
+        requestedDueDate: '2026-12-07',
+      })
+    ).toBe('2026-12-07');
+    expect(
+      resolveEnforcedBookingDueDate({
+        sourceCode: 'other',
+        checkIn: '2026-12-12',
+        requestedDueDate: null,
+      })
+    ).toBeNull();
   });
 });

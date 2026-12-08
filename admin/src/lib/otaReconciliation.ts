@@ -633,7 +633,10 @@ export function reconcileOtaStatement(
     checkInWindow?: { from: string; to: string };
   }
 ): ReconciliationSummary {
-  const activeDb = dbBookings.filter((b) => b.status !== 'cancelled');
+  // Keep all active bookings, plus cancelled bookings that carry real non-refundable OTA payouts (paid > 0)
+  const activeDb = dbBookings.filter(
+    (b) => b.status !== 'cancelled' || b.appPaidAmount > 0 || b.allPaidAmount > 0
+  );
   const usedDbIds = new Set<string>();
   const matchedByItemIndex = new Map<number, DbBookingForReconciliation[]>();
 

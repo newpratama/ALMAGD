@@ -11,7 +11,7 @@ import {
 import type { BookingFilters } from '../api/bookings';
 import { formatIDR } from '../lib/money';
 import { formatDateHuman, todayISO } from '../lib/dates';
-import { isOtaSource, formatLeadTime } from '../lib/bookingHelpers';
+import { isOtaSource, formatLeadTime, resolveCancelledFinancialState } from '../lib/bookingHelpers';
 import { friendlyError } from '../lib/errors';
 import { exportBookingsToXlsx } from '../lib/exportXlsx';
 import { Button } from '../components/ui/Button';
@@ -423,17 +423,37 @@ export const BookingsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xs font-mono font-bold">
-                      {booking.status === 'cancelled' ? (
-                        <span className="text-muted">—</span>
-                      ) : isOtaSource(booking.source_code) && balance > 0 ? (
-                        <span className="text-navy font-sans text-[11px] font-semibold">
-                          📱 {t('booking.otaPrepaidBadge')}
-                        </span>
-                      ) : balance > 0 ? (
-                        <span className="text-danger">⚠️ {formatIDR(balance)}</span>
-                      ) : (
-                        <span className="text-success">✓ 0</span>
-                      )}
+                      {(() => {
+                        const cancelFin = resolveCancelledFinancialState(booking);
+                        if (cancelFin.isCancelledOrNoShow) {
+                          if (cancelFin.refundDueAmount > 0) {
+                            return (
+                              <span className="text-amber-600">
+                                ↩ {formatIDR(cancelFin.refundDueAmount)}
+                              </span>
+                            );
+                          }
+                          if (cancelFin.isNonRefundableSettled) {
+                            return (
+                              <span className="text-rose-700">
+                                🔒 {formatIDR(cancelFin.retainedFee)}
+                              </span>
+                            );
+                          }
+                          return <span className="text-muted">—</span>;
+                        }
+                        if (isOtaSource(booking.source_code) && balance > 0) {
+                          return (
+                            <span className="text-navy font-sans text-[11px] font-semibold">
+                              📱 {t('booking.otaPrepaidBadge')}
+                            </span>
+                          );
+                        }
+                        if (balance > 0) {
+                          return <span className="text-danger">⚠️ {formatIDR(balance)}</span>;
+                        }
+                        return <span className="text-success">✓ 0</span>;
+                      })()}
                     </div>
                   </div>
 
@@ -443,6 +463,9 @@ export const BookingsPage: React.FC = () => {
                       <PaymentStatusBadge
                         status={booking.payment_status}
                         sourceCode={booking.source_code}
+                        bookingStatus={booking.status}
+                        totalAmount={booking.total_amount}
+                        paidAmount={booking.paid}
                       />
                     </div>
                     <SourceBadge label={localizedLabel} color={srcColor} />
@@ -531,30 +554,59 @@ export const BookingsPage: React.FC = () => {
                       {formatIDR(Number(booking.total_amount || 0))}
                     </Td>
                     <Td className="text-xs font-semibold whitespace-nowrap">
-                      {booking.status === 'cancelled' ? (
-                        Number(booking.paid || 0) > 0 ? (
-                          <span className="text-amber-600 font-medium" title={t('booking.refundDue')}>
-                            ↩ {formatIDR(Number(booking.paid))}
-                          </span>
-                        ) : (
-                          <span className="text-muted font-normal">—</span>
-                        )
-                      ) : isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0 ? (
-                        <span className="text-navy font-semibold text-[11px]" title={t('booking.otaPayoutNote')}>
-                          📱 {t('booking.otaPrepaidBadge')}
-                        </span>
-                      ) : Number(booking.balance || 0) > 0 ? (
-                        <span className="text-danger">
-                          {formatIDR(Number(booking.balance || 0))}
-                        </span>
-                      ) : (
-                        <span className="text-success">0</span>
-                      )}
+                      {(() => {
+                        const cancelFin = resolveCancelledFinancialState(booking);
+                        if (cancelFin.isCancelledOrNoShow) {
+                          if (cancelFin.refundDueAmount > 0) {
+                            return (
+                              <span className="text-amber-600 font-medium" title={t('booking.refundDue')}>
+                                ↩ {formatIDR(cancelFin.refundDueAmount)}
+                              </span>
+                            );
+                          }
+                          if (cancelFin.isNonRefundableSettled) {
+                            return (
+                              <span className="text-rose-700 font-medium" title={t('paymentStatus.non_refundable')}>
+                                🔒 {formatIDR(cancelFin.retainedFee)}
+                              </span>
+                            );
+                          }
+                          if (cancelFin.feeBalanceDue > 0) {
+                            return (
+                              <span className="text-danger">
+                                {formatIDR(cancelFin.feeBalanceDue)}
+                              </span>
+                            );
+                          }
+                          return <span className="text-muted font-normal">—</span>;
+                        }
+                        if (isOtaSource(booking.source_code) && Number(booking.balance || 0) > 0) {
+                          return (
+                            <span className="text-navy font-semibold text-[11px]" title={t('booking.otaPayoutNote')}>
+                              📱 {t('booking.otaPrepaidBadge')}
+                            </span>
+                          );
+                        }
+                        if (Number(booking.balance || 0) > 0) {
+                          return (
+                            <span className="text-danger">
+                              {formatIDR(Number(booking.balance || 0))}
+                            </span>
+                          );
+                        }
+                        return <span className="text-success">0</span>;
+                      })()}
                     </Td>
                     <Td>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <StatusBadge status={booking.status} />
-                        <PaymentStatusBadge status={booking.payment_status} sourceCode={booking.source_code} />
+                        <PaymentStatusBadge
+                          status={booking.payment_status}
+                          sourceCode={booking.source_code}
+                          bookingStatus={booking.status}
+                          totalAmount={booking.total_amount}
+                          paidAmount={booking.paid}
+                        />
                       </div>
                     </Td>
                   </Tr>
