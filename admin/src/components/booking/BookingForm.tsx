@@ -13,7 +13,7 @@ import type {
   BookingUpdate,
   DuplicateBookingMatch,
 } from '../../api/bookings';
-import type { Unit } from '../../api/units';
+import { useUnits, type Unit } from '../../api/units';
 import { todayISO, addDaysISO, nightsBetween, formatDateHuman } from '../../lib/dates';
 import {
   allocateMultiUnitAmounts,
@@ -23,8 +23,10 @@ import {
   isOtaSource,
   resolveEnforcedBookingDueDate,
   resolveEnforcedPaymentDate,
+  resolveUnitSystemPrice,
   validateBookingAmounts,
   validateOtaReference,
+  type FirstPaymentDecision,
 } from '../../lib/bookingHelpers';
 import {
   calcOtaNetPayout,
@@ -110,6 +112,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   );
   const [primaryUnit, setPrimaryUnit] = useState<Unit | null>(null);
   const [extraUnits, setExtraUnits] = useState<ExtraUnitSlot[]>([]);
+  const [isManualPrice, setIsManualPrice] = useState<boolean>(isEdit);
 
   // Price mode: 'per_night' or 'total'
   const [initialPricing] = useState(() => getInitialBookingPricingState(initialBooking));
@@ -137,11 +140,12 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   );
   const [notes, setNotes] = useState<string>(initialBooking?.notes || '');
 
-  // First payment
-  const [hasFirstPayment, setHasFirstPayment] = useState<boolean>(!isEdit);
+  // First payment (mandatory explicit yes/no choice on new bookings so staff never forget to enter payment/amount)
+  const [paymentDecision, setPaymentDecision] = useState<FirstPaymentDecision>(null);
+  const hasFirstPayment = !isEdit && paymentDecision === 'yes';
   const [firstPaymentMode, setFirstPaymentMode] = useState<'full' | 'partial'>('full');
   const [paymentAmount, setPaymentAmount] = useState<number>(
-    initialBooking ? Number(initialBooking.total_amount) : 1000000
+    initialBooking ? Number(initialBooking.total_amount) : 0
   );
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'app' | 'other'>(
     isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : 'cash'
@@ -155,8 +159,9 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Sources query
+  // Sources & Units queries
   const { data: sources = [] } = useBookingSources();
+  const { data: allUnits = [] } = useUnits();
   const isOta = isOtaSource(sourceCode);
   const sourceObj = sources.find((s) => s.code === sourceCode);
 
@@ -184,6 +189,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     paymentAmount: effectivePaymentAmount,
     isOta,
     firstPaymentMode,
+    paymentDecision: isEdit ? undefined : paymentDecision,
   });
 
   // Live debounced duplicate check (checks same OTA ref or same guest/name + check-in + source)
@@ -268,6 +274,45 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     isOtaCommissionable,
   ]);
 
+  const applyUnitSystemRate = (unit: Unit | null, effectiveNights: number) => {
+    const { pricePerNight: sysRate, totalAmount: sysTotal } = resolveUnitSystemPrice(
+      unit?.default_rate,
+      effectiveNights
+    );
+    setPricePerNight(sysRate);
+    setCommissionableInput(sysTotal);
+    if (isOtaCommissionable) {
+      const nextNet = sysTotal > 0 ? calcOtaNetPayout(sysTotal).netPayout : 0;
+      setTotalAmount(nextNet);
+      if (isOta || firstPaymentMode === 'full') {
+        setPaymentAmount(nextNet);
+      }
+    } else {
+      setTotalAmount(sysTotal);
+      if (firstPaymentMode === 'full') {
+        setPaymentAmount(sysTotal);
+      }
+    }
+  };
+
+  // Resolve preselected unit (e.g. from Calendar cell click) and apply its system default_rate (or 0)
+  useEffect(() => {
+    if (isEdit || !unitId || primaryUnit || allUnits.length === 0) return;
+    const matched = allUnits.find((u) => u.id === unitId) || null;
+    if (!matched) return;
+    setPrimaryUnit(matched);
+    if (!isManualPrice && extraUnits.length === 0) {
+      applyUnitSystemRate(matched, nights);
+    }
+  }, [isEdit, unitId, primaryUnit, allUnits, isManualPrice, extraUnits.length, nights]);
+
+  // Keep system unit rate synced when nights change (unless staff manually entered a custom price)
+  useEffect(() => {
+    if (isEdit || isManualPrice || priceMode !== 'total' || extraUnits.length > 0) return;
+    if (!primaryUnit) return;
+    applyUnitSystemRate(primaryUnit, nights);
+  }, [isEdit, isManualPrice, priceMode, extraUnits.length, primaryUnit, nights, isOtaCommissionable]);
+
   // When check-in changes and check-out <= check-in, set check-out to check-in + 1
   const handleCheckInChange = (newIn: string) => {
     setCheckIn(newIn);
@@ -285,18 +330,12 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     setUnitId(id);
     setPrimaryUnit(unit);
     setErrors((prev) => ({ ...prev, unitId: '' }));
-    if (unit?.default_rate && !isEdit && extraUnits.length === 0) {
-      const rate = Number(unit.default_rate);
-      setPricePerNight(rate);
-      const calculated = rate * Math.max(1, nights);
-      setCommissionableInput(calculated);
-      if (isOtaCommissionable) {
-        const calc = calcOtaNetPayout(calculated);
-        setTotalAmount(calc.netPayout);
-        setPaymentAmount(calc.netPayout);
-      } else {
-        setTotalAmount(calculated);
-        setPaymentAmount(calculated);
+    if (!isEdit && extraUnits.length === 0) {
+      if (unit?.default_rate && Number(unit.default_rate) > 0) {
+        setIsManualPrice(false);
+        applyUnitSystemRate(unit, nights);
+      } else if (!isManualPrice) {
+        applyUnitSystemRate(null, nights);
       }
     }
   };
@@ -646,10 +685,15 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       }
     }
 
-    // Strict Total vs First Payment guardrail validation
+    // Strict Total, Mandatory Payment Decision & First Payment guardrail validation
     if (amountValidation.totalErrorKey) {
       fieldErrors.totalAmount = t(amountValidation.totalErrorKey);
       extraDetails.push(t(amountValidation.totalErrorKey));
+    }
+    if (amountValidation.paymentDecisionErrorKey) {
+      fieldErrors.paymentDecision = t(amountValidation.paymentDecisionErrorKey);
+      missingFields.push(t('booking.paymentDecisionLabel'));
+      extraDetails.push(t(amountValidation.paymentDecisionErrorKey));
     }
     if (amountValidation.paymentErrorKey) {
       fieldErrors.paymentAmount = t(amountValidation.paymentErrorKey);
@@ -1021,6 +1065,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   value={pricePerNight}
                   error={Boolean(errors.totalAmount)}
                   onChange={(val) => {
+                    setIsManualPrice(true);
                     setPricePerNight(val);
                     setErrors((prev) => ({ ...prev, totalAmount: '' }));
                   }}
@@ -1040,16 +1085,21 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   value={isOtaCommissionable ? commissionableInput : totalAmount}
                   error={Boolean(errors.totalAmount)}
                   onChange={(val) => {
+                    setIsManualPrice(true);
                     setErrors((prev) => ({ ...prev, totalAmount: '' }));
                     if (isOtaCommissionable) {
                       setCommissionableInput(val);
                       const calc = calcOtaNetPayout(val);
                       setTotalAmount(calc.netPayout);
-                      if (!isEdit && hasFirstPayment) setPaymentAmount(calc.netPayout);
+                      if (!isEdit && hasFirstPayment && isFirstPaymentLockedToTotal) {
+                        setPaymentAmount(calc.netPayout);
+                      }
                     } else {
                       setTotalAmount(val);
                       setCommissionableInput(val);
-                      if (!isEdit && hasFirstPayment) setPaymentAmount(val);
+                      if (!isEdit && hasFirstPayment && isFirstPaymentLockedToTotal) {
+                        setPaymentAmount(val);
+                      }
                     }
                   }}
                 />
@@ -1140,13 +1190,22 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         </div>
       </Card>
 
-      {/* 5. Payment / OTA Settlement Section (Optional, on new bookings) */}
+      {/* 5. Payment / OTA Settlement Section (Mandatory explicit yes/no choice on new bookings) */}
       {!isEdit && (
-        <Card className={isOta ? 'border-blue-200 bg-blue-50/20 shadow-xs' : ''}>
+        <Card
+          className={
+            errors.paymentDecision
+              ? 'border-2 border-danger bg-rose-50/20 shadow-xs'
+              : isOta
+              ? 'border-blue-200 bg-blue-50/20 shadow-xs'
+              : ''
+          }
+        >
           <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <h3 className="text-base font-bold text-navy">
-                5. {isOta ? t('booking.otaPaymentSectionTitle') : t('booking.firstPaymentOptional')}
+                5. {isOta ? t('booking.otaPaymentSectionTitle') : t('booking.paymentDecisionLabel')}{' '}
+                <span className="text-danger">*</span>
               </h3>
               {isOta && (
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 border border-blue-200">
@@ -1154,19 +1213,85 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                 </span>
               )}
             </div>
-            <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-ink">
-              <input
-                type="checkbox"
-                checked={hasFirstPayment}
-                onChange={(e) => setHasFirstPayment(e.target.checked)}
-                className="w-4 h-4 text-navy rounded border-line"
-              />
-              <span>{isOta ? t('booking.otaPaymentCheckbox') : t('booking.firstPayment')}</span>
-            </label>
           </div>
 
+          {/* Mandatory 2-option decision cards: Has Payment vs No Payment */}
+          <div
+            data-invalid={errors.paymentDecision ? 'true' : undefined}
+            className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentDecision('yes');
+                setErrors((prev) => ({ ...prev, paymentDecision: '' }));
+                if (isOta || firstPaymentMode === 'full') {
+                  setPaymentAmount(totalAmount);
+                }
+              }}
+              className={`p-3.5 rounded-xl border-2 text-start transition-all flex items-start gap-3 ${
+                paymentDecision === 'yes'
+                  ? 'bg-emerald-50 border-emerald-500 text-emerald-950 shadow-xs ring-2 ring-emerald-500/15'
+                  : errors.paymentDecision
+                  ? 'bg-white border-danger/60 text-ink hover:border-emerald-400'
+                  : 'bg-white border-line text-ink hover:border-navy/40'
+              }`}
+            >
+              <span className="text-lg shrink-0 mt-0.5">
+                {paymentDecision === 'yes' ? '✅' : isOta ? '📱' : '💵'}
+              </span>
+              <span className="space-y-0.5">
+                <span className="block text-xs font-extrabold">
+                  {isOta ? t('booking.paymentDecisionOtaYesTitle') : t('booking.paymentDecisionYesTitle')}
+                </span>
+                <span className="block text-[11px] text-muted leading-snug">
+                  {isOta ? t('booking.paymentDecisionOtaYesDesc') : t('booking.paymentDecisionYesDesc')}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentDecision('no');
+                setErrors((prev) => ({ ...prev, paymentDecision: '', paymentAmount: '' }));
+              }}
+              className={`p-3.5 rounded-xl border-2 text-start transition-all flex items-start gap-3 ${
+                paymentDecision === 'no'
+                  ? 'bg-amber-50 border-amber-500 text-amber-950 shadow-xs ring-2 ring-amber-500/15'
+                  : errors.paymentDecision
+                  ? 'bg-white border-danger/60 text-ink hover:border-amber-400'
+                  : 'bg-white border-line text-ink hover:border-navy/40'
+              }`}
+            >
+              <span className="text-lg shrink-0 mt-0.5">
+                {paymentDecision === 'no' ? '⏳' : isOta ? '🏨' : '⏳'}
+              </span>
+              <span className="space-y-0.5">
+                <span className="block text-xs font-extrabold">
+                  {isOta ? t('booking.paymentDecisionOtaNoTitle') : t('booking.paymentDecisionNoTitle')}
+                </span>
+                <span className="block text-[11px] text-muted leading-snug">
+                  {isOta ? t('booking.paymentDecisionOtaNoDesc') : t('booking.paymentDecisionNoDesc')}
+                </span>
+              </span>
+            </button>
+          </div>
+
+          {errors.paymentDecision ? (
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-danger/50 text-xs font-bold text-danger flex items-center gap-2">
+              <span>⚠️</span>
+              <span>{errors.paymentDecision}</span>
+            </div>
+          ) : paymentDecision === null ? (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs font-semibold text-amber-900 flex items-center gap-2">
+              <span>👇</span>
+              <span>{t('booking.paymentDecisionPromptHint')}</span>
+            </div>
+          ) : null}
+
           {/* Explanation banner for OTA */}
-          {isOta && (
+          {isOta && paymentDecision === 'yes' && (
             <div className="mb-4 p-3.5 rounded-xl bg-blue-50/90 border border-blue-200 text-xs text-blue-900 leading-relaxed space-y-1.5 text-start">
               <div className="font-semibold flex items-center gap-2">
                 <span className="text-base shrink-0">📱</span>
@@ -1184,7 +1309,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             </div>
           )}
 
-          {hasFirstPayment ? (
+          {paymentDecision === 'yes' ? (
             <div className="space-y-4">
               {/* Walk-in / Direct: Clear 2-option Full Payment vs Partial Deposit switch */}
               {!isOta && (
@@ -1215,8 +1340,8 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                     type="button"
                     onClick={() => {
                       setFirstPaymentMode('partial');
-                      if (paymentAmount >= totalAmount && totalAmount > 0) {
-                        setPaymentAmount(Math.round(totalAmount / 2));
+                      if (paymentAmount >= totalAmount) {
+                        setPaymentAmount(0);
                       }
                       setErrors((prev) => ({ ...prev, paymentAmount: '' }));
                     }}
@@ -1364,10 +1489,16 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                 </span>
               </div>
             </div>
-          ) : isOta ? (
+          ) : paymentDecision === 'no' ? (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5 text-start">
-              <span className="text-base shrink-0">⚠️</span>
-              <span className="leading-relaxed">{t('booking.otaPayAtHotelWarning')}</span>
+              <span className="text-base shrink-0">{isOta ? '⚠️' : '⏳'}</span>
+              <span className="leading-relaxed">
+                {isOta
+                  ? t('booking.otaPayAtHotelWarning')
+                  : t('booking.noPaymentConfirmedNotice', {
+                      amount: formatIDRWithCommas(totalAmount),
+                    })}
+              </span>
             </div>
           ) : null}
         </Card>
@@ -1442,24 +1573,34 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               </div>
               <div
                 className={`font-mono text-base font-black mt-0.5 ${
-                  effectivePaymentAmount > totalAmount ? 'text-danger' : 'text-emerald-700'
+                  paymentDecision === null
+                    ? 'text-amber-700'
+                    : effectivePaymentAmount > totalAmount
+                    ? 'text-danger'
+                    : 'text-emerald-700'
                 }`}
               >
-                {formatIDRWithCommas(effectivePaymentAmount)}
+                {paymentDecision === null
+                  ? `⚠️ ${t('booking.preSaveDecisionPending')}`
+                  : formatIDRWithCommas(effectivePaymentAmount)}
               </div>
             </div>
             <div className="bg-white rounded-xl p-3 border border-line/80">
               <div className="text-[11px] text-muted font-medium">{t('booking.preSaveRemaining')}</div>
               <div
                 className={`font-mono text-base font-black mt-0.5 ${
-                  effectivePaymentAmount > totalAmount
+                  paymentDecision === null
+                    ? 'text-muted'
+                    : effectivePaymentAmount > totalAmount
                     ? 'text-danger'
                     : totalAmount - effectivePaymentAmount === 0
                     ? 'text-emerald-700'
                     : 'text-amber-700'
                 }`}
               >
-                {effectivePaymentAmount > totalAmount
+                {paymentDecision === null
+                  ? '—'
+                  : effectivePaymentAmount > totalAmount
                   ? '⚠️'
                   : formatIDRWithCommas(Math.max(0, totalAmount - effectivePaymentAmount))}
               </div>

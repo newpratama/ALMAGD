@@ -12,6 +12,7 @@ import {
   resolveCancelledFinancialState,
   resolveEnforcedBookingDueDate,
   resolveEnforcedPaymentDate,
+  resolveUnitSystemPrice,
   validateBookingAmounts,
   validateOtaReference,
 } from './bookingHelpers';
@@ -484,5 +485,61 @@ describe('bookingHelpers error-prevention utilities', () => {
         requestedDueDate: null,
       })
     ).toBeNull();
+  });
+
+  it('defaults new booking amount to 0 or system unit rate and enforces mandatory payment decision', () => {
+    // New booking pricing starts at 0 (no hardcoded placeholder amount)
+    expect(getInitialBookingPricingState(undefined)).toEqual({
+      otaEntryMode: 'net',
+      commissionableInput: 0,
+      totalAmount: 0,
+      pricePerNight: 0,
+    });
+
+    // System unit rate helper returns 0 when unit has no rate, or rate * nights when configured
+    expect(resolveUnitSystemPrice(null, 2)).toEqual({ pricePerNight: 0, totalAmount: 0 });
+    expect(resolveUnitSystemPrice(0, 3)).toEqual({ pricePerNight: 0, totalAmount: 0 });
+    expect(resolveUnitSystemPrice(450000, 2)).toEqual({ pricePerNight: 450000, totalAmount: 900000 });
+
+    // Unselected payment decision (null) is blocked on new bookings
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 900000,
+        hasFirstPayment: false,
+        paymentAmount: 0,
+        paymentDecision: null,
+      })
+    ).toMatchObject({
+      paymentDecisionErrorKey: 'booking.paymentDecisionRequired',
+    });
+
+    // Explicit "no payment" decision passes when total > 0
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 900000,
+        hasFirstPayment: false,
+        paymentAmount: 0,
+        paymentDecision: 'no',
+      })
+    ).toEqual({
+      suspiciousLowTotal: false,
+    });
+
+    // Explicit "yes" decision with partial payment = 0 is blocked
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 900000,
+        hasFirstPayment: true,
+        paymentAmount: 0,
+        isOta: false,
+        firstPaymentMode: 'partial',
+        paymentDecision: 'yes',
+      })
+    ).toMatchObject({
+      paymentErrorKey: 'booking.firstPaymentMustBePositive',
+    });
   });
 });

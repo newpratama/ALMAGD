@@ -74,7 +74,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   };
 
   const [isRefund, setIsRefund] = useState(initialIsRefund);
-  const [amount, setAmount] = useState<number>(initialAmount > 0 ? initialAmount : 500000);
+  const [amount, setAmount] = useState<number>(initialAmount > 0 ? initialAmount : 0);
   const [method, setMethod] = useState<MethodType>(initialMethod);
   const [paidOn, setPaidOn] = useState<string>(() =>
     resolveEnforcedPaymentDate({

@@ -76,6 +76,8 @@ export interface InitialBookingPricingState {
 
 /**
  * Computes initial OTA/pricing state for `BookingForm`.
+ * For new bookings, defaults to `0` (or the selected unit's system rate when chosen)
+ * so staff never accidentally save a hardcoded placeholder price.
  * In edit mode (`initialBooking` provided), `total_amount` in DB is already the saved
  * net bank amount, so `otaEntryMode` always defaults to `'net'` to prevent double deduction.
  */
@@ -87,14 +89,15 @@ export function getInitialBookingPricingState(
     check_in?: string | null;
     check_out?: string | null;
   } | null,
-  defaultAmount = 1000000
+  defaultAmount = 0
 ): InitialBookingPricingState {
   if (!initialBooking) {
+    const safeDefault = Math.max(0, Math.round(Number(defaultAmount || 0)));
     return {
       otaEntryMode: 'net',
-      commissionableInput: defaultAmount,
-      totalAmount: defaultAmount,
-      pricePerNight: defaultAmount,
+      commissionableInput: safeDefault,
+      totalAmount: safeDefault,
+      pricePerNight: safeDefault,
     };
   }
 
@@ -366,15 +369,39 @@ export function doesGuestNameLookDuplicate(
 
 export const MIN_TYPICAL_BOOKING_AMOUNT_IDR = 50000;
 
+export type FirstPaymentDecision = 'yes' | 'no' | null;
+
+/**
+ * Computes the system-defined price for a booking based on a unit's configured `default_rate`
+ * and number of nights. Returns `0` when no unit is selected or the unit has no rate configured.
+ */
+export function resolveUnitSystemPrice(
+  unitDefaultRate: number | string | null | undefined,
+  nights: number
+): { pricePerNight: number; totalAmount: number } {
+  const rate = Number(unitDefaultRate ?? 0);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return { pricePerNight: 0, totalAmount: 0 };
+  }
+  const roundedRate = Math.round(rate);
+  const effectiveNights = Math.max(1, Math.floor(nights || 1));
+  return {
+    pricePerNight: roundedRate,
+    totalAmount: roundedRate * effectiveNights,
+  };
+}
+
 export interface BookingAmountsValidationResult {
   totalErrorKey?: string;
+  paymentDecisionErrorKey?: string;
   paymentErrorKey?: string;
   suspiciousLowTotal: boolean;
 }
 
 /**
- * Validates booking total_amount and optional first payment amount on creation/edit:
+ * Validates booking total_amount, mandatory first-payment decision (yes/no), and optional first payment amount:
  * - Blocks total <= 0 on new bookings
+ * - Requires explicit yes/no choice for first payment on new bookings (when `paymentDecision` is provided)
  * - Blocks first payment <= 0 when enabled
  * - Blocks first payment > total_amount (prevents extra-zero typos / negative balances)
  * - Flags suspiciously low totals (< Rp 50,000, e.g. typing 350 instead of 350,000)
@@ -386,6 +413,7 @@ export function validateBookingAmounts(params: {
   paymentAmount: number;
   isOta?: boolean;
   firstPaymentMode?: 'full' | 'partial';
+  paymentDecision?: FirstPaymentDecision;
 }): BookingAmountsValidationResult {
   const {
     isEdit,
@@ -394,6 +422,7 @@ export function validateBookingAmounts(params: {
     paymentAmount,
     isOta = false,
     firstPaymentMode = 'full',
+    paymentDecision,
   } = params;
 
   const result: BookingAmountsValidationResult = {
@@ -402,6 +431,10 @@ export function validateBookingAmounts(params: {
       totalAmount > 0 &&
       totalAmount < MIN_TYPICAL_BOOKING_AMOUNT_IDR,
   };
+
+  if (!isEdit && paymentDecision === null) {
+    result.paymentDecisionErrorKey = 'booking.paymentDecisionRequired';
+  }
 
   if (!Number.isFinite(totalAmount) || totalAmount < 0) {
     result.totalErrorKey = 'booking.totalMustBePositive';
