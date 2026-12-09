@@ -255,6 +255,8 @@ export const id = {
     otaPaymentExplanation: 'Reservasi dari aplikasi ({source}) tidak memiliki uang muka hari ini; dana disetujui dan dikirim otomatis oleh aplikasi pada hari check-in ({checkIn}) jika tidak dibatalkan sebelum H-1.',
     otaPaymentPaidOnHint: 'Tanggal pengakuan pembayaran: Hari check-in ({checkIn})',
     otaDateLockedToCheckIn: 'Wajib pada hari check-in (khusus aplikasi/OTA)',
+    dueDateRequiredForCashTransfer: 'Wajib pilih tanggal jatuh tempo / pembayaran untuk tunai (cash) atau transfer.',
+    selectDateManuallyHint: 'Pilih tanggal secara manual',
     otaPayAtHotelWarning: 'Opsi bayar via aplikasi dinonaktifkan: Booking akan berstatus Belum Lunas (Pay at Hotel) dan harus ditagih saat tamu tiba.',
     amount: 'Jumlah',
     method: 'Metode',

@@ -8,6 +8,7 @@ import {
   hasUnitHierarchyConflict,
   isAppPaymentDateLocked,
   isEligibleForAutoCheckout,
+  isManualPaymentDateRequired,
   isOtaCommissionableSource,
   resolveCancelledFinancialState,
   resolveEnforcedBookingDueDate,
@@ -540,6 +541,63 @@ describe('bookingHelpers error-prevention utilities', () => {
       })
     ).toMatchObject({
       paymentErrorKey: 'booking.firstPaymentMustBePositive',
+    });
+
+    // Cash and transfer require manual due/payment date selection; app and other do not
+    expect(isManualPaymentDateRequired('cash')).toBe(true);
+    expect(isManualPaymentDateRequired('transfer')).toBe(true);
+    expect(isManualPaymentDateRequired('app')).toBe(false);
+    expect(isManualPaymentDateRequired('other')).toBe(false);
+
+    for (const method of ['cash', 'transfer'] as const) {
+      expect(
+        validateBookingAmounts({
+          isEdit: false,
+          totalAmount: 900000,
+          hasFirstPayment: true,
+          paymentAmount: 900000,
+          isOta: false,
+          firstPaymentMode: 'full',
+          paymentDecision: 'yes',
+          paymentMethod: method,
+          paymentDueDate: '',
+        })
+      ).toMatchObject({
+        dueDateErrorKey: 'booking.dueDateRequiredForCashTransfer',
+      });
+
+      expect(
+        validateBookingAmounts({
+          isEdit: false,
+          totalAmount: 900000,
+          hasFirstPayment: true,
+          paymentAmount: 900000,
+          isOta: false,
+          firstPaymentMode: 'full',
+          paymentDecision: 'yes',
+          paymentMethod: method,
+          paymentDueDate: '2026-12-09',
+        })
+      ).toEqual({
+        suspiciousLowTotal: false,
+      });
+    }
+
+    // OTA/app payment does not trigger manual cash/transfer dueDate error
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 900000,
+        hasFirstPayment: true,
+        paymentAmount: 900000,
+        isOta: true,
+        firstPaymentMode: 'full',
+        paymentDecision: 'yes',
+        paymentMethod: 'app',
+        paymentDueDate: '',
+      })
+    ).toEqual({
+      suspiciousLowTotal: false,
     });
   });
 });

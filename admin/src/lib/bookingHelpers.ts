@@ -33,6 +33,17 @@ export function isAppPaymentDateLocked(
 }
 
 /**
+ * Returns true when the user MUST manually choose the payment/due date (no silent today default).
+ * Applies strictly to cash (`cash`) and bank transfer (`transfer`) payments.
+ */
+export function isManualPaymentDateRequired(
+  paymentMethod: string | null | undefined
+): boolean {
+  const m = (paymentMethod || '').toLowerCase();
+  return m === 'cash' || m === 'transfer';
+}
+
+/**
  * Resolves the mandatory `paid_on` date for a payment.
  * For `method === 'app'` payments, ALWAYS enforces `bookingCheckIn` (arrival date).
  * For non-app methods (`cash`, `transfer`, `other`), preserves `requestedPaidOn`.
@@ -395,15 +406,18 @@ export interface BookingAmountsValidationResult {
   totalErrorKey?: string;
   paymentDecisionErrorKey?: string;
   paymentErrorKey?: string;
+  dueDateErrorKey?: string;
   suspiciousLowTotal: boolean;
 }
 
 /**
- * Validates booking total_amount, mandatory first-payment decision (yes/no), and optional first payment amount:
+ * Validates booking total_amount, mandatory first-payment decision (yes/no), optional first payment amount,
+ * and mandatory manual date selection for cash/transfer payments:
  * - Blocks total <= 0 on new bookings
  * - Requires explicit yes/no choice for first payment on new bookings (when `paymentDecision` is provided)
  * - Blocks first payment <= 0 when enabled
  * - Blocks first payment > total_amount (prevents extra-zero typos / negative balances)
+ * - Requires user-selected due/payment date when first payment method is `cash` or `transfer`
  * - Flags suspiciously low totals (< Rp 50,000, e.g. typing 350 instead of 350,000)
  */
 export function validateBookingAmounts(params: {
@@ -414,6 +428,8 @@ export function validateBookingAmounts(params: {
   isOta?: boolean;
   firstPaymentMode?: 'full' | 'partial';
   paymentDecision?: FirstPaymentDecision;
+  paymentMethod?: string | null;
+  paymentDueDate?: string | null;
 }): BookingAmountsValidationResult {
   const {
     isEdit,
@@ -423,6 +439,8 @@ export function validateBookingAmounts(params: {
     isOta = false,
     firstPaymentMode = 'full',
     paymentDecision,
+    paymentMethod,
+    paymentDueDate,
   } = params;
 
   const result: BookingAmountsValidationResult = {
@@ -434,6 +452,15 @@ export function validateBookingAmounts(params: {
 
   if (!isEdit && paymentDecision === null) {
     result.paymentDecisionErrorKey = 'booking.paymentDecisionRequired';
+  }
+
+  if (
+    !isEdit &&
+    hasFirstPayment &&
+    isManualPaymentDateRequired(paymentMethod) &&
+    !(paymentDueDate || '').trim()
+  ) {
+    result.dueDateErrorKey = 'booking.dueDateRequiredForCashTransfer';
   }
 
   if (!Number.isFinite(totalAmount) || totalAmount < 0) {

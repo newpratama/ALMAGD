@@ -5,6 +5,7 @@ import { todayISO } from '../../lib/dates';
 import {
   calculateOverpaymentExcess,
   isAppPaymentDateLocked,
+  isManualPaymentDateRequired,
   resolveEnforcedPaymentDate,
 } from '../../lib/bookingHelpers';
 import { formatIDRWithCommas } from '../../lib/money';
@@ -76,14 +77,22 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [isRefund, setIsRefund] = useState(initialIsRefund);
   const [amount, setAmount] = useState<number>(initialAmount > 0 ? initialAmount : 0);
   const [method, setMethod] = useState<MethodType>(initialMethod);
-  const [paidOn, setPaidOn] = useState<string>(() =>
-    resolveEnforcedPaymentDate({
-      method: initialMethod,
-      bookingCheckIn,
-      requestedPaidOn: initialPayment?.paid_on || defaultPaidOn || todayISO(),
-      fallbackDate: todayISO(),
-    })
-  );
+  const [paidOn, setPaidOn] = useState<string>(() => {
+    if (isEdit && initialPayment?.paid_on) {
+      return resolveEnforcedPaymentDate({
+        method: initialMethod,
+        bookingCheckIn,
+        requestedPaidOn: initialPayment.paid_on,
+      });
+    }
+    if (isAppPaymentDateLocked(initialMethod, bookingCheckIn) && bookingCheckIn) {
+      return bookingCheckIn;
+    }
+    if (isManualPaymentDateRequired(initialMethod)) {
+      return '';
+    }
+    return defaultPaidOn || todayISO();
+  });
   const [reference, setReference] = useState<string>(
     initialPayment?.reference || (!isEdit ? computeDefaultRef(initialMethod) : '')
   );
@@ -93,6 +102,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [addOverpaymentToTotal, setAddOverpaymentToTotal] = useState<boolean>(!isEdit);
 
   const isDateLocked = isAppPaymentDateLocked(method, bookingCheckIn);
+  const isManualDate = !isEdit && isManualPaymentDateRequired(method);
   const effectivePaidOn = isDateLocked && bookingCheckIn ? bookingCheckIn : paidOn;
 
   const overpaymentExcess = calculateOverpaymentExcess({
@@ -109,6 +119,9 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
     setMethod(newMethod);
     if (nextLocked && bookingCheckIn) {
       setPaidOn(bookingCheckIn);
+      if (paidOnError) setPaidOnError(null);
+    } else if (!isEdit && isManualPaymentDateRequired(newMethod) && (wasLocked || !isManualPaymentDateRequired(method))) {
+      setPaidOn('');
       if (paidOnError) setPaidOnError(null);
     } else if (wasLocked && !nextLocked && !isEdit) {
       setPaidOn(todayISO());
@@ -139,15 +152,18 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       setAmountError(t('validation.fieldRequired', { field: t('booking.amount') }));
     }
 
-    const finalPaidOn = resolveEnforcedPaymentDate({
-      method,
-      bookingCheckIn,
-      requestedPaidOn: effectivePaidOn,
-    });
+    const finalPaidOn =
+      isDateLocked && bookingCheckIn
+        ? bookingCheckIn
+        : effectivePaidOn.trim();
 
     if (!finalPaidOn) {
-      missingFields.push(t('booking.paymentDate'));
-      setPaidOnError(t('validation.fieldRequired', { field: t('booking.paymentDate') }));
+      missingFields.push(t('booking.dueDate'));
+      setPaidOnError(
+        isManualPaymentDateRequired(method)
+          ? t('booking.dueDateRequiredForCashTransfer')
+          : t('validation.fieldRequired', { field: t('booking.dueDate') })
+      );
     }
 
     if (missingFields.length > 0) {
@@ -293,6 +309,11 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
           {isDateLocked && (
             <p className="mt-1 text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2 py-1 leading-snug">
               🔒 {t('booking.otaDateLockedToCheckIn')}
+            </p>
+          )}
+          {!isDateLocked && isManualDate && !paidOnError && !effectivePaidOn && (
+            <p className="mt-1 text-[11px] font-medium text-amber-800">
+              📅 {t('booking.selectDateManuallyHint')}
             </p>
           )}
         </Field>

@@ -255,6 +255,8 @@ export const ar = {
     otaPaymentExplanation: 'حجوزات التطبيقات ({source}) لا توجد لها دفعة أولية مستلمة اليوم؛ بل يعتمد التطبيق المبلغ ويرسله تلقائياً في يوم الدخول ({checkIn}) إذا لم يتم الإلغاء قبل يوم.',
     otaPaymentPaidOnHint: 'تاريخ استحقاق وقيد الدفعة: يوم الدخول ({checkIn})',
     otaDateLockedToCheckIn: 'إلزامي على يوم الوصول للتطبيقات فقط',
+    dueDateRequiredForCashTransfer: 'يرجى اختيار تاريخ الاستحقاق للدفعات النقدية (كاش) أو التحويل البنكي.',
+    selectDateManuallyHint: 'اختر التاريخ يدوياً',
     otaPayAtHotelWarning: 'تم إلغاء تحديد السداد المسبق: سيُعامل الحجز بنظام (الدفع في الفندق Pay at Hotel)، ويجب على موظف الاستقبال تحصيل كامل المبلغ من النزيل عند وصوله.',
     amount: 'المبلغ',
     method: 'طريقة الدفع',
