@@ -10,6 +10,7 @@ import {
   isEligibleForAutoCheckout,
   isManualPaymentDateRequired,
   isOtaCommissionableSource,
+  isValidPaymentMethod,
   resolveCancelledFinancialState,
   resolveEnforcedBookingDueDate,
   resolveEnforcedPaymentDate,
@@ -598,6 +599,30 @@ describe('bookingHelpers error-prevention utilities', () => {
       })
     ).toEqual({
       suspiciousLowTotal: false,
+    });
+
+    // Payment method must be explicitly chosen (not empty) when recording a non-OTA first payment
+    expect(isValidPaymentMethod('')).toBe(false);
+    expect(isValidPaymentMethod(null)).toBe(false);
+    expect(isValidPaymentMethod('cash')).toBe(true);
+    expect(isValidPaymentMethod('transfer')).toBe(true);
+    expect(isValidPaymentMethod('app')).toBe(true);
+    expect(isValidPaymentMethod('other')).toBe(true);
+
+    expect(
+      validateBookingAmounts({
+        isEdit: false,
+        totalAmount: 900000,
+        hasFirstPayment: true,
+        paymentAmount: 900000,
+        isOta: false,
+        firstPaymentMode: 'full',
+        paymentDecision: 'yes',
+        paymentMethod: '',
+        paymentDueDate: '',
+      })
+    ).toMatchObject({
+      paymentMethodErrorKey: 'booking.paymentMethodRequired',
     });
   });
 });

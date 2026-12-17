@@ -214,6 +214,14 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
               )}
             </span>
           </div>
+          {booking.due_date && (
+            <div className="grid grid-cols-3 gap-1">
+              <span className="text-muted">{t('booking.dueDate')}:</span>
+              <span className="col-span-2 font-semibold text-ink">
+                {formatDateHuman(booking.due_date, lang)}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -225,7 +233,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
               <th className="py-2.5 px-3 text-start font-semibold">#</th>
               <th className="py-2.5 px-3 text-start font-semibold">{t('common.details')}</th>
               <th className="py-2.5 px-3 text-start font-semibold">{t('booking.method')}</th>
-              <th className="py-2.5 px-3 text-start font-semibold">{t('booking.paymentDate')}</th>
+              <th className="py-2.5 px-3 text-start font-semibold">{t('booking.receiptDate')}</th>
               <th className="py-2.5 px-3 text-start font-semibold">{t('booking.reference')}</th>
               <th className="py-2.5 px-3 text-end font-semibold">{t('booking.amount')}</th>
             </tr>

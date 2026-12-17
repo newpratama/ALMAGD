@@ -6,7 +6,10 @@ import {
   calculateOverpaymentExcess,
   isAppPaymentDateLocked,
   isManualPaymentDateRequired,
+  isOtaSource,
+  isValidPaymentMethod,
   resolveEnforcedPaymentDate,
+  type PaymentMethodCode,
 } from '../../lib/bookingHelpers';
 import { formatIDRWithCommas } from '../../lib/money';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
@@ -26,6 +29,7 @@ export interface PaymentFormProps {
   bookingId: string;
   bookingCode?: string | null;
   bookingCheckIn?: string | null;
+  bookingSourceCode?: string | null;
   bookingTotalAmount?: number;
   currentPaidAmount?: number;
   defaultOtaRef?: string | null;
@@ -42,6 +46,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   bookingId,
   bookingCode,
   bookingCheckIn,
+  bookingSourceCode,
   bookingTotalAmount,
   currentPaidAmount,
   defaultOtaRef,
@@ -61,13 +66,12 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const initialAmount = initialPayment ? Math.abs(Number(initialPayment.amount)) : defaultAmount;
   const initialIsRefund = initialPayment ? Number(initialPayment.amount) < 0 : false;
 
-  type MethodType = 'cash' | 'transfer' | 'app' | 'other';
-  const initialMethod =
-    (initialPayment?.method as MethodType) ||
-    defaultMethod ||
-    (defaultOtaRef ? 'app' : 'cash');
+  type SelectedMethodType = '' | PaymentMethodCode;
+  const initialMethod: SelectedMethodType = isEdit
+    ? ((initialPayment?.method as PaymentMethodCode) || '')
+    : defaultMethod || '';
 
-  const computeDefaultRef = (m: MethodType): string => {
+  const computeDefaultRef = (m: SelectedMethodType): string => {
     if (m === 'cash') return bookingCode ? `CSH-${bookingCode}` : 'CSH-01';
     if (m === 'app') return defaultOtaRef || (bookingCode ? `APP-${bookingCode}` : '');
     if (m === 'transfer') return '';
@@ -76,7 +80,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
 
   const [isRefund, setIsRefund] = useState(initialIsRefund);
   const [amount, setAmount] = useState<number>(initialAmount > 0 ? initialAmount : 0);
-  const [method, setMethod] = useState<MethodType>(initialMethod);
+  const [method, setMethod] = useState<SelectedMethodType>(initialMethod);
   const [paidOn, setPaidOn] = useState<string>(() => {
     if (isEdit && initialPayment?.paid_on) {
       return resolveEnforcedPaymentDate({
@@ -88,7 +92,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
     if (isAppPaymentDateLocked(initialMethod, bookingCheckIn) && bookingCheckIn) {
       return bookingCheckIn;
     }
-    if (isManualPaymentDateRequired(initialMethod)) {
+    if (!initialMethod || isManualPaymentDateRequired(initialMethod)) {
       return '';
     }
     return defaultPaidOn || todayISO();
@@ -98,6 +102,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   );
   const [notes, setNotes] = useState<string>(initialPayment?.notes || '');
   const [amountError, setAmountError] = useState<string | null>(null);
+  const [methodError, setMethodError] = useState<string | null>(null);
   const [paidOnError, setPaidOnError] = useState<string | null>(null);
   const [addOverpaymentToTotal, setAddOverpaymentToTotal] = useState<boolean>(!isEdit);
 
@@ -113,16 +118,19 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
     editingPreviousAmount: initialPayment ? Number(initialPayment.amount) : 0,
   });
 
-  const handleMethodChange = (newMethod: MethodType) => {
+  const handleMethodChange = (newMethod: SelectedMethodType) => {
     const wasLocked = isAppPaymentDateLocked(method, bookingCheckIn);
     const nextLocked = isAppPaymentDateLocked(newMethod, bookingCheckIn);
     setMethod(newMethod);
+    if (methodError) setMethodError(null);
     if (nextLocked && bookingCheckIn) {
       setPaidOn(bookingCheckIn);
       if (paidOnError) setPaidOnError(null);
-    } else if (!isEdit && isManualPaymentDateRequired(newMethod) && (wasLocked || !isManualPaymentDateRequired(method))) {
+    } else if (!isEdit && (!newMethod || (isManualPaymentDateRequired(newMethod) && (wasLocked || !isManualPaymentDateRequired(method))))) {
       setPaidOn('');
       if (paidOnError) setPaidOnError(null);
+    } else if (!isEdit && newMethod === 'other' && !paidOn) {
+      setPaidOn(defaultPaidOn || todayISO());
     } else if (wasLocked && !nextLocked && !isEdit) {
       setPaidOn(todayISO());
     }
@@ -131,7 +139,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         setReference(defaultOtaRef || (bookingCode ? `APP-${bookingCode}` : ''));
       } else if (newMethod === 'cash') {
         setReference(bookingCode ? `CSH-${bookingCode}` : 'CSH-01');
-      } else if (newMethod === 'transfer') {
+      } else if (newMethod === 'transfer' || newMethod === '') {
         if (reference.startsWith('CSH-') || reference.startsWith('APP-') || reference === defaultOtaRef) {
           setReference('');
         }
@@ -142,6 +150,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAmountError(null);
+    setMethodError(null);
     setPaidOnError(null);
 
     const numAmount = amount;
@@ -152,21 +161,26 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       setAmountError(t('validation.fieldRequired', { field: t('booking.amount') }));
     }
 
+    if (!isValidPaymentMethod(method)) {
+      missingFields.push(t('booking.method'));
+      setMethodError(t('booking.paymentMethodRequired'));
+    }
+
     const finalPaidOn =
       isDateLocked && bookingCheckIn
         ? bookingCheckIn
         : effectivePaidOn.trim();
 
     if (!finalPaidOn) {
-      missingFields.push(t('booking.dueDate'));
+      missingFields.push(t('booking.receiptDate'));
       setPaidOnError(
         isManualPaymentDateRequired(method)
           ? t('booking.dueDateRequiredForCashTransfer')
-          : t('validation.fieldRequired', { field: t('booking.dueDate') })
+          : t('validation.fieldRequired', { field: t('booking.receiptDate') })
       );
     }
 
-    if (missingFields.length > 0) {
+    if (missingFields.length > 0 || !isValidPaymentMethod(method)) {
       showToast('error', formatMissingFieldsMessage(missingFields, t));
       requestAnimationFrame(() => focusFirstInvalidField(formRef.current));
       return;
@@ -242,14 +256,18 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
           />
         </Field>
 
-        <Field label={t('booking.method')} required>
+        <Field label={t('booking.method')} required error={methodError || undefined}>
           <Select
             value={method}
-            onChange={(e) => handleMethodChange(e.target.value as MethodType)}
+            error={Boolean(methodError)}
+            onChange={(e) => handleMethodChange(e.target.value as SelectedMethodType)}
           >
+            <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
             <option value="cash">{t('paymentMethod.cash')}</option>
             <option value="transfer">{t('paymentMethod.transfer')}</option>
-            <option value="app">{t('paymentMethod.app')}</option>
+            {(isOtaSource(bookingSourceCode) || initialPayment?.method === 'app') && (
+              <option value="app">{t('paymentMethod.app')}</option>
+            )}
             <option value="other">{t('paymentMethod.other')}</option>
           </Select>
         </Field>
@@ -292,7 +310,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label={t('booking.paymentDate')} required error={paidOnError || undefined}>
+        <Field label={t('booking.receiptDate')} required error={paidOnError || undefined}>
           <Input
             type="date"
             error={Boolean(paidOnError)}

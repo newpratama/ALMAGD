@@ -761,15 +761,11 @@ export const BookingDetailPage: React.FC = () => {
           bookingId={bookingId}
           bookingCode={booking.code}
           bookingCheckIn={booking.check_in}
+          bookingSourceCode={booking.source_code}
           bookingTotalAmount={Number(booking.total_amount || 0)}
           currentPaidAmount={Number(booking.paid || 0)}
           defaultOtaRef={booking.ota_reference}
           defaultPaidOn={isOtaSource(booking.source_code) ? booking.check_in : undefined}
-          defaultMethod={
-            booking.source_code && booking.source_code !== 'direct' && booking.source_code !== 'walk_in'
-              ? 'app'
-              : 'cash'
-          }
           defaultAmount={Math.max(0, Number(booking.balance || 0))}
           onSubmit={handlePaymentSubmit}
           onCancel={() => setIsAddPaymentOpen(false)}
@@ -787,6 +783,7 @@ export const BookingDetailPage: React.FC = () => {
             bookingId={bookingId}
             bookingCode={booking.code}
             bookingCheckIn={booking.check_in}
+            bookingSourceCode={booking.source_code}
             bookingTotalAmount={Number(booking.total_amount || 0)}
             currentPaidAmount={Number(booking.paid || 0)}
             defaultOtaRef={booking.ota_reference}

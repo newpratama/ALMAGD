@@ -22,12 +22,14 @@ import {
   isManualPaymentDateRequired,
   isOtaCommissionableSource,
   isOtaSource,
+  isValidPaymentMethod,
   resolveEnforcedBookingDueDate,
   resolveEnforcedPaymentDate,
   resolveUnitSystemPrice,
   validateBookingAmounts,
   validateOtaReference,
   type FirstPaymentDecision,
+  type PaymentMethodCode,
 } from '../../lib/bookingHelpers';
 import {
   calcOtaNetPayout,
@@ -148,9 +150,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   const [paymentAmount, setPaymentAmount] = useState<number>(
     initialBooking ? Number(initialBooking.total_amount) : 0
   );
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'transfer' | 'app' | 'other'>(
-    isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : 'cash'
+  const [paymentMethod, setPaymentMethod] = useState<'' | PaymentMethodCode>(
+    isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : ''
   );
+  const [paymentPaidOn, setPaymentPaidOn] = useState<string>('');
   const [paymentRef, setPaymentRef] = useState<string>(
     initialBooking?.ota_reference || preselectedOtaRef || ''
   );
@@ -179,10 +182,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       ? totalAmount
       : paymentAmount
     : 0;
-  const effectivePaymentMethod: 'cash' | 'transfer' | 'app' | 'other' = isOta
+  const effectivePaymentMethod: '' | PaymentMethodCode = isOta
     ? 'app'
     : paymentMethod;
-  const isDueDateMandatory =
+  const isReceiptDateMandatory =
     !isEdit && hasFirstPayment && isManualPaymentDateRequired(effectivePaymentMethod);
 
   const amountValidation = validateBookingAmounts({
@@ -194,7 +197,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     firstPaymentMode,
     paymentDecision: isEdit ? undefined : paymentDecision,
     paymentMethod: effectivePaymentMethod,
-    paymentDueDate: dueDate,
+    paymentDueDate: paymentPaidOn,
   });
 
   // Live debounced duplicate check (checks same OTA ref or same guest/name + check-in + source)
@@ -408,7 +411,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
     if (isOtaSource(val)) {
       setDueDate(checkIn);
-      setErrors((prev) => ({ ...prev, dueDate: '' }));
+      setErrors((prev) => ({ ...prev, paymentPaidOn: '' }));
     } else if (!isEdit && isOtaSource(sourceCode)) {
       setDueDate('');
     }
@@ -416,10 +419,12 @@ export const BookingForm: React.FC<BookingFormProps> = ({
     if (!isEdit) {
       if (isOtaSource(val)) {
         setPaymentMethod('app');
+        setErrors((prev) => ({ ...prev, paymentMethod: '', paymentPaidOn: '' }));
         if (otaReference) setPaymentRef(otaReference);
       } else if (paymentMethod === 'app') {
-        setPaymentMethod('cash');
-        setPaymentRef('CSH-01');
+        setPaymentMethod('');
+        setPaymentPaidOn('');
+        setPaymentRef('');
       }
     }
   };
@@ -524,7 +529,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           };
 
           const firstPaymentPayload =
-            hasFirstPayment && unitPay > 0
+            hasFirstPayment && unitPay > 0 && isValidPaymentMethod(effectivePaymentMethod)
               ? {
                   amount: unitPay,
                   method: effectivePaymentMethod,
@@ -532,8 +537,8 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                     method: effectivePaymentMethod,
                     bookingCheckIn: checkIn,
                     requestedPaidOn: isManualPaymentDateRequired(effectivePaymentMethod)
-                      ? dueDate
-                      : dueDate || checkIn,
+                      ? paymentPaidOn
+                      : paymentPaidOn || checkIn,
                   }),
                   reference:
                     paymentRef.trim() ||
@@ -705,13 +710,18 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       missingFields.push(t('booking.paymentDecisionLabel'));
       extraDetails.push(t(amountValidation.paymentDecisionErrorKey));
     }
+    if (amountValidation.paymentMethodErrorKey) {
+      fieldErrors.paymentMethod = t(amountValidation.paymentMethodErrorKey);
+      missingFields.push(t('booking.method'));
+      extraDetails.push(t(amountValidation.paymentMethodErrorKey));
+    }
     if (amountValidation.paymentErrorKey) {
       fieldErrors.paymentAmount = t(amountValidation.paymentErrorKey);
       extraDetails.push(t(amountValidation.paymentErrorKey));
     }
     if (amountValidation.dueDateErrorKey) {
-      fieldErrors.dueDate = t(amountValidation.dueDateErrorKey);
-      missingFields.push(t('booking.dueDate'));
+      fieldErrors.paymentPaidOn = t(amountValidation.dueDateErrorKey);
+      missingFields.push(t('booking.receiptDate'));
       extraDetails.push(t(amountValidation.dueDateErrorKey));
     }
 
@@ -1018,55 +1028,31 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                 )}
               </Field>
             ) : (
-              <Field
-                label={t('booking.dueDate')}
-                required={isDueDateMandatory}
-                error={errors.dueDate}
-              >
+              <Field label={t('booking.dueDate')}>
                 <Input
                   type="date"
-                  error={Boolean(errors.dueDate)}
                   value={dueDate}
-                  onChange={(e) => {
-                    setDueDate(e.target.value);
-                    if (errors.dueDate) setErrors((prev) => ({ ...prev, dueDate: '' }));
-                  }}
+                  onChange={(e) => setDueDate(e.target.value)}
                 />
-                {!errors.dueDate && isDueDateMandatory && !dueDate && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-800">
-                    📅 {t('booking.selectDateManuallyHint')}
-                  </p>
-                )}
               </Field>
             )}
 
             {sourceCode !== 'walk_in' && (
-              <Field
-                label={t('booking.dueDate')}
-                required={!isOta && isDueDateMandatory}
-                error={!isOta ? errors.dueDate : undefined}
-              >
+              <Field label={t('booking.dueDate')}>
                 <Input
                   type="date"
-                  error={!isOta && Boolean(errors.dueDate)}
                   value={isOta ? checkIn : dueDate}
                   disabled={isOta}
                   className={isOta ? 'bg-stone/50 text-muted cursor-not-allowed' : undefined}
                   onChange={(e) => {
                     if (!isOta) {
                       setDueDate(e.target.value);
-                      if (errors.dueDate) setErrors((prev) => ({ ...prev, dueDate: '' }));
                     }
                   }}
                 />
                 {isOta && (
                   <p className="mt-1 text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-2 py-1 leading-snug">
                     🔒 {t('booking.otaDateLockedToCheckIn')}
-                  </p>
-                )}
-                {!isOta && !errors.dueDate && isDueDateMandatory && !dueDate && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-800">
-                    📅 {t('booking.selectDateManuallyHint')}
                   </p>
                 )}
               </Field>
@@ -1295,7 +1281,13 @@ export const BookingForm: React.FC<BookingFormProps> = ({
               type="button"
               onClick={() => {
                 setPaymentDecision('no');
-                setErrors((prev) => ({ ...prev, paymentDecision: '', paymentAmount: '', dueDate: '' }));
+                setErrors((prev) => ({
+                  ...prev,
+                  paymentDecision: '',
+                  paymentMethod: '',
+                  paymentAmount: '',
+                  paymentPaidOn: '',
+                }));
               }}
               className={`p-3.5 rounded-xl border-2 text-start transition-all flex items-start gap-3 ${
                 paymentDecision === 'no'
@@ -1400,7 +1392,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
               <div
                 className={`grid grid-cols-1 gap-4 ${
-                  isDueDateMandatory ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+                  isReceiptDateMandatory ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
                 }`}
               >
                 <Field
@@ -1450,15 +1442,23 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   )}
                 </Field>
 
-                <Field label={t('booking.method')} required>
+                <Field
+                  label={t('booking.method')}
+                  required
+                  error={errors.paymentMethod}
+                >
                   <Select
                     value={effectivePaymentMethod}
                     disabled={isOta}
+                    error={Boolean(errors.paymentMethod)}
                     onChange={(e) => {
-                      const newM = e.target.value as typeof paymentMethod;
+                      const newM = e.target.value as '' | PaymentMethodCode;
                       setPaymentMethod(newM);
-                      if (!isManualPaymentDateRequired(newM) && errors.dueDate) {
-                        setErrors((prev) => ({ ...prev, dueDate: '' }));
+                      if (errors.paymentMethod) {
+                        setErrors((prev) => ({ ...prev, paymentMethod: '' }));
+                      }
+                      if (!isManualPaymentDateRequired(newM) && errors.paymentPaidOn) {
+                        setErrors((prev) => ({ ...prev, paymentPaidOn: '' }));
                       }
                       if (newM === 'app' && otaReference && !paymentRef) {
                         setPaymentRef(otaReference);
@@ -1467,9 +1467,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                       }
                     }}
                   >
+                    <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
                     <option value="cash">{t('paymentMethod.cash')}</option>
                     <option value="transfer">{t('paymentMethod.transfer')}</option>
-                    <option value="app">{t('paymentMethod.app')}</option>
+                    {isOta && <option value="app">{t('paymentMethod.app')}</option>}
                     <option value="other">{t('paymentMethod.other')}</option>
                   </Select>
                   {isOta && (
@@ -1479,18 +1480,18 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                   )}
                 </Field>
 
-                {isDueDateMandatory && (
-                  <Field label={t('booking.dueDate')} required error={errors.dueDate}>
+                {isReceiptDateMandatory && (
+                  <Field label={t('booking.receiptDate')} required error={errors.paymentPaidOn}>
                     <Input
                       type="date"
-                      error={Boolean(errors.dueDate)}
-                      value={dueDate}
+                      error={Boolean(errors.paymentPaidOn)}
+                      value={paymentPaidOn}
                       onChange={(e) => {
-                        setDueDate(e.target.value);
-                        if (errors.dueDate) setErrors((prev) => ({ ...prev, dueDate: '' }));
+                        setPaymentPaidOn(e.target.value);
+                        if (errors.paymentPaidOn) setErrors((prev) => ({ ...prev, paymentPaidOn: '' }));
                       }}
                     />
-                    {!errors.dueDate && !dueDate && (
+                    {!errors.paymentPaidOn && !paymentPaidOn && (
                       <p className="mt-1 text-[10px] font-medium text-amber-800">
                         📅 {t('booking.selectDateManuallyHint')}
                       </p>
@@ -1632,7 +1633,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             <div className="bg-white rounded-xl p-3 border border-line/80">
               <div className="text-[11px] text-muted font-medium flex items-center justify-between gap-1">
                 <span>{t('booking.preSavePaidNow')}</span>
-                {hasFirstPayment && (
+                {hasFirstPayment && effectivePaymentMethod && (
                   <span className="text-[10px] font-bold text-navy">
                     ({t(`paymentMethod.${effectivePaymentMethod}`)})
                   </span>

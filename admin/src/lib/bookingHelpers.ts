@@ -43,6 +43,19 @@ export function isManualPaymentDateRequired(
   return m === 'cash' || m === 'transfer';
 }
 
+export const VALID_PAYMENT_METHODS = ['cash', 'transfer', 'app', 'other'] as const;
+export type PaymentMethodCode = (typeof VALID_PAYMENT_METHODS)[number];
+
+/**
+ * Returns true when `paymentMethod` is an explicitly chosen valid payment method.
+ */
+export function isValidPaymentMethod(
+  paymentMethod: string | null | undefined
+): paymentMethod is PaymentMethodCode {
+  if (!paymentMethod) return false;
+  return VALID_PAYMENT_METHODS.includes(paymentMethod.toLowerCase() as PaymentMethodCode);
+}
+
 /**
  * Resolves the mandatory `paid_on` date for a payment.
  * For `method === 'app'` payments, ALWAYS enforces `bookingCheckIn` (arrival date).
@@ -405,16 +418,18 @@ export function resolveUnitSystemPrice(
 export interface BookingAmountsValidationResult {
   totalErrorKey?: string;
   paymentDecisionErrorKey?: string;
+  paymentMethodErrorKey?: string;
   paymentErrorKey?: string;
   dueDateErrorKey?: string;
   suspiciousLowTotal: boolean;
 }
 
 /**
- * Validates booking total_amount, mandatory first-payment decision (yes/no), optional first payment amount,
- * and mandatory manual date selection for cash/transfer payments:
+ * Validates booking total_amount, mandatory first-payment decision (yes/no), mandatory payment method,
+ * optional first payment amount, and mandatory manual date selection for cash/transfer payments:
  * - Blocks total <= 0 on new bookings
  * - Requires explicit yes/no choice for first payment on new bookings (when `paymentDecision` is provided)
+ * - Requires explicit payment method (`cash`, `transfer`, `app`, `other`) when first payment is enabled
  * - Blocks first payment <= 0 when enabled
  * - Blocks first payment > total_amount (prevents extra-zero typos / negative balances)
  * - Requires user-selected due/payment date when first payment method is `cash` or `transfer`
@@ -452,6 +467,16 @@ export function validateBookingAmounts(params: {
 
   if (!isEdit && paymentDecision === null) {
     result.paymentDecisionErrorKey = 'booking.paymentDecisionRequired';
+  }
+
+  if (
+    !isEdit &&
+    hasFirstPayment &&
+    !isOta &&
+    paymentMethod !== undefined &&
+    !isValidPaymentMethod(paymentMethod)
+  ) {
+    result.paymentMethodErrorKey = 'booking.paymentMethodRequired';
   }
 
   if (

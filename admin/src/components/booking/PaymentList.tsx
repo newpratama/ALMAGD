@@ -70,7 +70,7 @@ export const PaymentList: React.FC<PaymentListProps> = ({
         <Table>
           <Thead>
             <Tr>
-              <Th>{t('booking.paymentDate')}</Th>
+              <Th>{t('booking.receiptDate')}</Th>
               <Th>{t('booking.method')}</Th>
               <Th>{t('booking.reference')}</Th>
               <Th>{t('booking.notes')}</Th>

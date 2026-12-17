@@ -48,18 +48,19 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
   const [policy, setPolicy] = useState<'prorated' | 'non_refundable' | 'custom'>('prorated');
   const [customTotal, setCustomTotal] = useState<number>(originalTotal);
   const [recordRefundNow, setRecordRefundNow] = useState<boolean>(true);
-  const [refundMethod, setRefundMethod] = useState<'cash' | 'transfer' | 'app'>(
-    isOta ? 'app' : 'cash'
-  );
+  const [refundMethod, setRefundMethod] = useState<'' | 'cash' | 'transfer' | 'app'>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
   const [customTotalError, setCustomTotalError] = useState<string | null>(null);
+  const [methodError, setMethodError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setActualCheckOut(todayISO());
+      setRefundMethod('');
       setDateError(null);
       setCustomTotalError(null);
+      setMethodError(null);
     }
   }, [isOpen]);
 
@@ -83,6 +84,7 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
     if (!booking.id) return;
     setDateError(null);
     setCustomTotalError(null);
+    setMethodError(null);
 
     const missingFields: string[] = [];
     const extraDetails: string[] = [];
@@ -100,6 +102,12 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
       setCustomTotalError(t('validation.invalidValue', { field: t('scenarios.policyCustomTitle') }));
     }
 
+    if (isRefundDue && recordRefundNow && refundAmount > 0 && !refundMethod) {
+      missingFields.push(t('booking.method'));
+      extraDetails.push(t('booking.paymentMethodRequired'));
+      setMethodError(t('booking.paymentMethodRequired'));
+    }
+
     if (missingFields.length > 0 || extraDetails.length > 0) {
       showToast('error', formatMissingFieldsMessage(missingFields, t, extraDetails));
       return;
@@ -108,7 +116,7 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
     setIsSubmitting(true);
     try {
       // 1. Record negative payment for immediate cash/transfer/app refund if applicable
-      if (isRefundDue && recordRefundNow && refundAmount > 0) {
+      if (isRefundDue && recordRefundNow && refundAmount > 0 && refundMethod) {
         await createPayment({
           booking_id: booking.id,
           amount: -refundAmount,
@@ -364,26 +372,31 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
             </label>
 
             {recordRefundNow && (
-              <div className="pt-2 flex items-center gap-2">
-                <span className="text-xs text-slate-600">{t('booking.method')}:</span>
-                <Select
-                  value={refundMethod}
-                  onChange={(e) =>
-                    setRefundMethod(e.target.value as 'cash' | 'transfer' | 'app')
-                  }
-                  className="text-xs py-1"
-                >
-                  {isOta && (
-                    <option value="app">
-                      📱 {t('scenarios.otaRefundMethodLabel', { source: sourceName })}
-                    </option>
-                  )}
-                  <option value="cash">💵 {t('paymentMethod.cash')}</option>
-                  <option value="transfer">🏦 {t('paymentMethod.transfer')}</option>
-                  {!isOta && (
-                    <option value="app">📱 {t('paymentMethod.app')}</option>
-                  )}
-                </Select>
+              <div className="pt-2 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-600">{t('booking.method')} *:</span>
+                  <Select
+                    value={refundMethod}
+                    error={Boolean(methodError)}
+                    onChange={(e) => {
+                      setRefundMethod(e.target.value as '' | 'cash' | 'transfer' | 'app');
+                      setMethodError(null);
+                    }}
+                    className="text-xs py-1"
+                  >
+                    <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
+                    {isOta && (
+                      <option value="app">
+                        📱 {t('scenarios.otaRefundMethodLabel', { source: sourceName })}
+                      </option>
+                    )}
+                    <option value="cash">💵 {t('paymentMethod.cash')}</option>
+                    <option value="transfer">🏦 {t('paymentMethod.transfer')}</option>
+                  </Select>
+                </div>
+                {methodError && (
+                  <p className="text-[11px] text-danger font-medium">{methodError}</p>
+                )}
               </div>
             )}
           </div>

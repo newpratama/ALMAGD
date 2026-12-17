@@ -51,9 +51,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
   const [customPenalty, setCustomPenalty] = useState<number>(0);
   // How full refund is handled: 'void' (delete payments) vs 'refund_tx' (negative refund entry)
   const [refundMode, setRefundMode] = useState<'void' | 'refund_tx'>('void');
-  const [refundMethod, setRefundMethod] = useState<'cash' | 'transfer' | 'app'>(
-    isOta ? 'app' : 'cash'
-  );
+  const [refundMethod, setRefundMethod] = useState<'' | 'cash' | 'transfer' | 'app'>('');
   const [refundDate, setRefundDate] = useState<string>(
     isOta && booking.check_in ? booking.check_in : todayISO()
   );
@@ -64,29 +62,29 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
   );
   const [unpaidFeeAmount, setUnpaidFeeAmount] = useState<number>(totalAmount);
   const [recordFeePaymentNow, setRecordFeePaymentNow] = useState<boolean>(true);
-  const [feeMethod, setFeeMethod] = useState<'cash' | 'transfer' | 'app'>(
-    isOta ? 'app' : 'cash'
-  );
+  const [feeMethod, setFeeMethod] = useState<'' | 'cash' | 'transfer' | 'app'>('');
   const [feePaidOn, setFeePaidOn] = useState<string>(booking.check_in || todayISO());
   const [feeReference, setFeeReference] = useState<string>(booking.ota_reference || '');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [penaltyError, setPenaltyError] = useState<string | null>(null);
+  const [methodError, setMethodError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setPolicy(isNoShow ? 'full_penalty' : 'full_refund');
     setCustomPenalty(0);
     setRefundMode('void');
-    setRefundMethod(isOta ? 'app' : 'cash');
+    setRefundMethod('');
     setRefundDate(isOta && booking.check_in ? booking.check_in : todayISO());
     setUnpaidPolicy(isNoShow ? 'unpaid_fee' : 'unpaid_free');
     setUnpaidFeeAmount(totalAmount);
     setRecordFeePaymentNow(true);
-    setFeeMethod(isOta ? 'app' : 'cash');
+    setFeeMethod('');
     setFeePaidOn(booking.check_in || todayISO());
     setFeeReference(booking.ota_reference || '');
     setPenaltyError(null);
+    setMethodError(null);
   }, [isOpen, isNoShow, isOta, totalAmount, booking.check_in, booking.ota_reference]);
 
   const penaltyAmount =
@@ -120,11 +118,18 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
   const handleConfirm = async () => {
     if (!booking.id) return;
     setPenaltyError(null);
+    setMethodError(null);
 
     if (paidAmount === 0 && unpaidPolicy === 'unpaid_fee') {
       if (!unpaidFeeAmount || Number.isNaN(unpaidFeeAmount) || unpaidFeeAmount <= 0) {
         const msg = t('validation.invalidValue', { field: t('scenarios.unpaidFeeAmountLabel') });
         setPenaltyError(msg);
+        showToast('error', msg);
+        return;
+      }
+      if (recordFeePaymentNow && !feeMethod) {
+        const msg = t('booking.paymentMethodRequired');
+        setMethodError(msg);
         showToast('error', msg);
         return;
       }
@@ -137,6 +142,18 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
     ) {
       const msg = t('validation.penaltyAmountRequired', { max: formatIDR(paidAmount) });
       setPenaltyError(msg);
+      showToast('error', msg);
+      return;
+    }
+
+    if (
+      paidAmount > 0 &&
+      ((policy === 'full_refund' && refundMode === 'refund_tx') ||
+        (policy === 'partial_penalty' && refundDue > 0)) &&
+      !refundMethod
+    ) {
+      const msg = t('booking.paymentMethodRequired');
+      setMethodError(msg);
       showToast('error', msg);
       return;
     }
@@ -166,7 +183,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
           });
           const refTrimmed = feeReference.trim() || null;
 
-          if (recordFeePaymentNow) {
+          if (recordFeePaymentNow && feeMethod) {
             await createPayment({
               booking_id: booking.id,
               amount: fee,
@@ -190,7 +207,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
         if (paidAmount > 0) {
           if (refundMode === 'void') {
             await deleteBookingPayments(booking.id);
-          } else {
+          } else if (refundMethod) {
             await createPayment({
               booking_id: booking.id,
               amount: -paidAmount,
@@ -231,7 +248,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
         });
       } else {
         // CASE 3: Partial refund (retain non-refundable fee + refund remainder)
-        if (refundDue > 0) {
+        if (refundDue > 0 && refundMethod) {
           await createPayment({
             booking_id: booking.id,
             amount: -refundDue,
@@ -430,20 +447,23 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
                             </label>
                             <Select
                               value={feeMethod}
-                              onChange={(e) =>
-                                setFeeMethod(e.target.value as 'cash' | 'transfer' | 'app')
-                              }
+                              error={Boolean(methodError)}
+                              onChange={(e) => {
+                                setFeeMethod(e.target.value as '' | 'cash' | 'transfer' | 'app');
+                                setMethodError(null);
+                              }}
                               className="text-xs py-1.5"
                             >
+                              <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
                               {isOta && (
                                 <option value="app">📱 {t('paymentMethod.app')} ({sourceName})</option>
                               )}
                               <option value="cash">💵 {t('paymentMethod.cash')}</option>
                               <option value="transfer">🏦 {t('paymentMethod.transfer')}</option>
-                              {!isOta && (
-                                <option value="app">📱 {t('paymentMethod.app')}</option>
-                              )}
                             </Select>
+                            {methodError && (
+                              <p className="text-[11px] text-danger font-medium mt-1">{methodError}</p>
+                            )}
                           </div>
 
                           <div>
@@ -591,11 +611,14 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
                               </label>
                               <Select
                                 value={refundMethod}
-                                onChange={(e) =>
-                                  setRefundMethod(e.target.value as 'cash' | 'transfer' | 'app')
-                                }
+                                error={Boolean(methodError)}
+                                onChange={(e) => {
+                                  setRefundMethod(e.target.value as '' | 'cash' | 'transfer' | 'app');
+                                  setMethodError(null);
+                                }}
                                 className="text-xs py-1"
                               >
+                                <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
                                 {isOta && (
                                   <option value="app">
                                     📱 {t('scenarios.otaRefundMethodLabel', { source: sourceName })}
@@ -603,10 +626,10 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
                                 )}
                                 <option value="cash">💵 {t('paymentMethod.cash')}</option>
                                 <option value="transfer">🏦 {t('paymentMethod.transfer')}</option>
-                                {!isOta && (
-                                  <option value="app">📱 {t('paymentMethod.app')}</option>
-                                )}
                               </Select>
+                              {methodError && (
+                                <p className="text-[11px] text-danger font-medium mt-1">{methodError}</p>
+                              )}
                             </div>
                             <div>
                               <label className="block text-[11px] text-slate-600 mb-1">
@@ -739,11 +762,14 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
                               </label>
                               <Select
                                 value={refundMethod}
-                                onChange={(e) =>
-                                  setRefundMethod(e.target.value as 'cash' | 'transfer' | 'app')
-                                }
+                                error={Boolean(methodError)}
+                                onChange={(e) => {
+                                  setRefundMethod(e.target.value as '' | 'cash' | 'transfer' | 'app');
+                                  setMethodError(null);
+                                }}
                                 className="text-xs py-1"
                               >
+                                <option value="">-- {t('booking.selectPaymentMethodPlaceholder')} --</option>
                                 {isOta && (
                                   <option value="app">
                                     📱 {t('scenarios.otaRefundMethodLabel', { source: sourceName })}
@@ -751,10 +777,10 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
                                 )}
                                 <option value="cash">💵 {t('paymentMethod.cash')}</option>
                                 <option value="transfer">🏦 {t('paymentMethod.transfer')}</option>
-                                {!isOta && (
-                                  <option value="app">📱 {t('paymentMethod.app')}</option>
-                                )}
                               </Select>
+                              {methodError && (
+                                <p className="text-[11px] text-danger font-medium mt-1">{methodError}</p>
+                              )}
                             </div>
                             <div>
                               <label className="block text-[11px] text-slate-600 mb-1">
