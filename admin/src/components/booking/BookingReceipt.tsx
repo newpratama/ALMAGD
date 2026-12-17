@@ -263,7 +263,7 @@ export const BookingReceipt: React.FC<BookingReceiptProps> = ({
                 (p.method === 'app'
                   ? booking.ota_reference || `APP-${booking.code}`
                   : p.method === 'transfer'
-                  ? `TRF-${booking.code}`
+                  ? '—'
                   : p.method === 'cash'
                   ? `CSH-${booking.code}-${String(idx + 1).padStart(2, '0')}`
                   : `REF-${booking.code}-${idx + 1}`);

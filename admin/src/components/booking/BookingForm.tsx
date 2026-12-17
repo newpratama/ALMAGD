@@ -1464,6 +1464,16 @@ export const BookingForm: React.FC<BookingFormProps> = ({
                         setPaymentRef(otaReference);
                       } else if (newM === 'cash' && !paymentRef) {
                         setPaymentRef('CSH-01');
+                      } else if (newM === 'transfer' || newM === '') {
+                        setPaymentRef('');
+                      } else if (newM === 'other') {
+                        if (
+                          paymentRef.startsWith('CSH-') ||
+                          paymentRef.startsWith('APP-') ||
+                          (otaReference && paymentRef === otaReference)
+                        ) {
+                          setPaymentRef('');
+                        }
                       }
                     }}
                   >

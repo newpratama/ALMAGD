@@ -140,6 +140,8 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
       } else if (newMethod === 'cash') {
         setReference(bookingCode ? `CSH-${bookingCode}` : 'CSH-01');
       } else if (newMethod === 'transfer' || newMethod === '') {
+        setReference('');
+      } else if (newMethod === 'other') {
         if (reference.startsWith('CSH-') || reference.startsWith('APP-') || reference === defaultOtaRef) {
           setReference('');
         }

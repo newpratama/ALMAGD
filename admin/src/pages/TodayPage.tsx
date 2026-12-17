@@ -2031,7 +2031,7 @@ export const TodayPage: React.FC = () => {
                             (p.method === 'app'
                               ? b?.ota_reference || (b?.code ? `APP-${b.code}` : '—')
                               : p.method === 'transfer'
-                              ? (b?.code ? `TRF-${b.code}` : '—')
+                              ? '—'
                               : p.method === 'cash'
                               ? (b?.code ? `CSH-${b.code}` : '—')
                               : b?.ota_reference || (b?.code ? `REF-${b.code}` : '—'));

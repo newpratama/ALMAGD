@@ -110,9 +110,7 @@ export const PaymentList: React.FC<PaymentListProps> = ({
                       </div>
                     ) : p.method === 'transfer' ? (
                       <div>
-                        <span className="font-bold text-ink">
-                          {bookingCode ? `TRF-${bookingCode}` : '—'}
-                        </span>
+                        <span className="text-muted">—</span>
                         <span className="text-[10px] text-muted block">{t('paymentMethod.transfer')}</span>
                       </div>
                     ) : p.method === 'cash' ? (
