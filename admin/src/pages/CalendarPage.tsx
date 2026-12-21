@@ -279,6 +279,13 @@ export const CalendarPage: React.FC = () => {
         onFullscreen={handleEnterFullscreen}
       />
 
+      {/* Interactive drag / touch hint */}
+      <div className="px-3 py-1.5 rounded-lg bg-navy/5 border border-navy/15 text-[11px] font-semibold text-navy flex items-center gap-2">
+        <span className="shrink-0">✋</span>
+        <span className="hidden lg:inline">{t('calendar.dragHintDesktop')}</span>
+        <span className="lg:hidden">{t('calendar.dragHintTouch')}</span>
+      </div>
+
       {/* Grid */}
       <RoomCalendar
         startDate={startDate}

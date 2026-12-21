@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -6,11 +6,27 @@ import { useUnits, type Unit } from '../../api/units';
 import { useBookingSources, useUpdateBooking } from '../../api/bookings';
 import { useCalendar, type CalendarOccupancyItem, type CalendarBookingDetails } from '../../api/calendar';
 import type { CalendarUnitFilter } from './CalendarToolbar';
-import { todayISO, eachNight, addDaysISO, parseDateRange, formatDateHuman } from '../../lib/dates';
+import {
+  todayISO,
+  eachNight,
+  addDaysISO,
+  nightsBetween,
+  parseDateRange,
+  formatDateHuman,
+} from '../../lib/dates';
 import { formatIDR } from '../../lib/money';
 import { friendlyError } from '../../lib/errors';
 import { getCalendarLayout } from '../../lib/calendarLayout';
 import { canHover, useViewportWidth } from '../../lib/useViewportWidth';
+import {
+  isBookingDraggable,
+  isBookingResizable,
+  resolveCalendarDropProposal,
+  type CalendarDropConflict,
+  type CalendarProposedAction,
+} from '../../lib/calendarDragEngine';
+import { useCalendarDrag } from './useCalendarDrag';
+import { CalendarActionConfirmModal } from './CalendarActionConfirmModal';
 import { Spinner } from '../ui/Spinner';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -47,6 +63,8 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   const layout = getCalendarLayout(viewportWidth, daysCount);
   const isPhone = layout.density === 'phone';
   const hoverCapable = canHover();
+  const isRtl = lang === 'ar';
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Local state for toggling specific villa collapse
   const [toggledVillaIds, setToggledVillaIds] = useState<Set<number>>(new Set());
@@ -55,6 +73,16 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   const [selectedBooking, setSelectedBooking] = useState<CalendarBookingDetails | null>(null);
   const [selectedUnit, setSelectedUnit] = useState<Unit | null>(null);
   const [isQuickModalOpen, setIsQuickModalOpen] = useState(false);
+
+  // Calendar Action Confirm Modal state (drag/drop, resize, or tap-to-move)
+  const [proposedAction, setProposedAction] = useState<CalendarProposedAction | null>(null);
+  const [isActionModalOpen, setIsActionModalOpen] = useState(false);
+
+  // Phone/Tablet friendly Tap-to-Move target picker state
+  const [pickTarget, setPickTarget] = useState<{
+    booking: CalendarBookingDetails;
+    sourceUnit: Unit;
+  } | null>(null);
 
   // Floating Hover Card state
   const [hoveredData, setHoveredData] = useState<{
@@ -68,6 +96,109 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   const { data: occupancy = [], isLoading: loadingOccupancy } = useCalendar(startDate, endDate);
   const { data: sources = [] } = useBookingSources();
   const updateBookingMutation = useUpdateBooking();
+
+  const handleOpenProposal = useCallback((proposal: CalendarProposedAction) => {
+    setHoveredData(null);
+    setProposedAction(proposal);
+    setIsActionModalOpen(true);
+  }, []);
+
+  const { dragState, startPointerGesture, shouldSuppressClick } = useCalendarDrag({
+    scrollContainerRef,
+    allUnits: units,
+    occupancy,
+    dayColWidth: layout.dayColWidth,
+    isRtl,
+    onDropProposal: handleOpenProposal,
+    onDragStart: () => {
+      setHoveredData(null);
+      setPickTarget(null);
+    },
+  });
+
+  const formatConflictText = (conflict: CalendarDropConflict | null): string => {
+    if (!conflict) return t('calendar.dropValidBadge');
+    if (conflict.reason === 'unit_inactive') return t('calendar.conflictUnitInactive');
+    if (conflict.reason === 'overlap_booking') {
+      return t('calendar.conflictOverlapBooking', {
+        code: conflict.conflictCode || '—',
+        guest: conflict.conflictGuest || t('calendar.guestFallback'),
+      });
+    }
+    if (conflict.reason === 'overlap_block') {
+      return t('calendar.conflictOverlapBlock', {
+        reason: conflict.conflictReason || t('unitStatus.blocked'),
+      });
+    }
+    return t('calendar.conflictGeneric');
+  };
+
+  const getActionBadgeLabel = (actionType: CalendarProposedAction['actionType']): string => {
+    switch (actionType) {
+      case 'REASSIGN_UNIT':
+        return `🔄 ${t('calendar.actionReassignUnit')}`;
+      case 'MOVE_STAY':
+        return `🚪 ${t('calendar.actionMoveStay')}`;
+      case 'MODIFY_DATES':
+        return `📅 ${t('calendar.actionModifyDates')}`;
+      case 'MODIFY_AND_ASSIGN':
+        return `🗓️ ${t('calendar.actionModifyAndAssign')}`;
+      case 'EXTEND_STAY':
+        return `⏱️ ${t('calendar.actionExtendStay')}`;
+      default:
+        return '';
+    }
+  };
+
+  const handlePickTargetCell = (targetUnit: Unit, targetDay: string) => {
+    if (!pickTarget) return;
+    const { booking, sourceUnit } = pickTarget;
+    const deltaDays =
+      booking.status === 'checked_in'
+        ? 0
+        : nightsBetween(booking.check_in, targetDay);
+    const proposal = resolveCalendarDropProposal({
+      mode: 'move',
+      booking,
+      sourceUnit,
+      targetUnit,
+      deltaDays,
+      allUnits: units,
+      occupancy,
+    });
+
+    if (proposal.actionType === 'NONE') {
+      showToast('info', t('calendar.noChangesError'));
+      return;
+    }
+
+    setPickTarget(null);
+    handleOpenProposal(proposal);
+  };
+
+  const handleQuickExtendClick = () => {
+    if (!selectedBooking || !selectedUnit) return;
+    const proposal = resolveCalendarDropProposal({
+      mode: 'resize-end',
+      booking: selectedBooking,
+      sourceUnit: selectedUnit,
+      targetUnit: selectedUnit,
+      deltaDays: 1,
+      allUnits: units,
+      occupancy,
+    });
+    setIsQuickModalOpen(false);
+    handleOpenProposal(proposal);
+  };
+
+  const handleQuickMoveModeClick = () => {
+    if (!selectedBooking || !selectedUnit) return;
+    setIsQuickModalOpen(false);
+    setPickTarget({
+      booking: selectedBooking,
+      sourceUnit: selectedUnit,
+    });
+  };
 
   const sourceColorMap = new Map<string, string>();
   const sourceLabelMap = new Map<string, string>();
@@ -210,8 +341,37 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   }
 
   return (
-    <div className="bg-white rounded-xl border border-line shadow-xs overflow-hidden text-start w-full relative">
+    <div className="bg-white rounded-xl border border-line shadow-xs overflow-hidden text-start w-full relative flex flex-col">
+      {/* Tap-to-Move Guided Banner (for phone/tablet/desktop) */}
+      {pickTarget && (
+        <div className="bg-navy text-white px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-xs z-40 shrink-0 shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">🎯</span>
+            <div className="min-w-0">
+              <div className="font-bold truncate">
+                {t('calendar.pickTargetBanner', {
+                  code: pickTarget.booking.code,
+                  guest:
+                    pickTarget.booking.guests?.full_name || t('calendar.guestFallback'),
+                })}
+              </div>
+              <div className="text-[11px] text-slate-300">{t('calendar.tapPickTargetHint')}</div>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setPickTarget(null)}
+            className="shrink-0 bg-white text-navy hover:bg-stone font-bold text-xs min-h-8"
+          >
+            ✕ {t('calendar.pickTargetCancelBtn')}
+          </Button>
+        </div>
+      )}
+
       <div
+        ref={scrollContainerRef}
         className={`overflow-x-auto overflow-y-auto ${
           maxHeightClass || 'max-h-[72vh] max-h-[72dvh] lg:max-h-[calc(100vh-310px)]'
         } min-h-[360px] lg:min-h-[440px] relative overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]`}
@@ -438,10 +598,45 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                       }
                     }
 
+                    const isDropPreviewCell = Boolean(
+                      dragState &&
+                        dragState.proposal.actionType !== 'NONE' &&
+                        dragState.proposal.targetUnit.id === unit.id &&
+                        day >= dragState.proposal.newCheckIn &&
+                        day < dragState.proposal.newCheckOut
+                    );
+                    const isDropConflict = Boolean(dragState?.proposal.conflict);
+                    const isBeingDragged = Boolean(
+                      dragState &&
+                        matchingItem?.bookings &&
+                        dragState.booking.id === matchingItem.bookings.id &&
+                        !isVillaPattern
+                    );
+                    const barDraggable = Boolean(
+                      matchingItem?.bookings &&
+                        isBookingDraggable(matchingItem.bookings, isVillaPattern)
+                    );
+                    const barResizable = Boolean(
+                      matchingItem?.bookings &&
+                        isBookingResizable(matchingItem.bookings, isVillaPattern, endDate)
+                    );
+                    const isPickCandidate = Boolean(
+                      pickTarget &&
+                        unit.active &&
+                        (!matchingItem || matchingItem.booking_id === pickTarget.booking.id)
+                    );
+
                     return (
                       <td
                         key={day}
+                        data-unit-id={unit.id}
+                        data-day={day}
                         onClick={() => {
+                          if (shouldSuppressClick()) return;
+                          if (pickTarget) {
+                            handlePickTargetCell(unit, day);
+                            return;
+                          }
                           if (matchingItem?.bookings) {
                             setSelectedBooking(matchingItem.bookings);
                             setSelectedUnit(unit);
@@ -453,12 +648,22 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         className={`p-0 border-e border-line relative text-center cursor-pointer transition-colors ${
                           hasDivider ? 'border-t-4 border-navy/30' : ''
                         } ${
-                          isCurrentToday ? 'bg-gold/10' : isWeekend ? 'bg-stone/15' : ''
+                          isDropPreviewCell
+                            ? isDropConflict
+                              ? 'bg-danger/25 ring-2 ring-inset ring-danger'
+                              : 'bg-emerald-500/20 ring-2 ring-inset ring-emerald-500'
+                            : isPickCandidate
+                            ? 'bg-sky-50/70 hover:bg-sky-100 ring-1 ring-inset ring-sky-200/70'
+                            : isCurrentToday
+                            ? 'bg-gold/10'
+                            : isWeekend
+                            ? 'bg-stone/15'
+                            : ''
                         } ${dayIndex === 0 || day.endsWith('-01') ? 'border-s-2 border-s-navy/20' : ''}`}
                         style={{ height: layout.rowHeight }}
                       >
                         {/* Empty Cell Hover Indicator (mouse devices only) */}
-                        {!matchingItem && hoverCapable && (
+                        {!matchingItem && !dragState && !pickTarget && hoverCapable && (
                           <div className="absolute inset-0 opacity-0 hover:opacity-100 flex items-center justify-center text-[10px] text-muted font-bold transition-opacity">
                             +
                           </div>
@@ -467,8 +672,19 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         {/* Occupancy Bar */}
                         {matchingItem && isBarStart && (
                           <div
+                            onPointerDown={(e) => {
+                              if (pickTarget) return;
+                              if (barDraggable && matchingItem.bookings) {
+                                startPointerGesture(e, 'move', matchingItem.bookings, unit);
+                              }
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (shouldSuppressClick()) return;
+                              if (pickTarget) {
+                                handlePickTargetCell(unit, day);
+                                return;
+                              }
                               if (matchingItem.bookings) {
                                 setSelectedBooking(matchingItem.bookings);
                                 setSelectedUnit(unit);
@@ -476,7 +692,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               }
                             }}
                             onMouseEnter={(e) => {
-                              if (!hoverCapable) return;
+                              if (!hoverCapable || dragState || pickTarget) return;
                               setHoveredData({
                                 item: matchingItem,
                                 unitName: unit.name,
@@ -485,7 +701,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               });
                             }}
                             onMouseMove={(e) => {
-                              if (hoveredData) {
+                              if (hoveredData && !dragState) {
                                 setHoveredData((prev) =>
                                   prev ? { ...prev, x: e.clientX, y: e.clientY } : null
                                 );
@@ -501,6 +717,12 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               width: `calc(${barSpan * 100}% - 3px)`,
                             }}
                             className={`absolute top-1 bottom-1 start-0.5 z-10 rounded-md px-1 sm:px-2 flex items-center justify-start text-[11px] font-semibold transition-all hover:brightness-110 active:brightness-95 shadow-xs border overflow-hidden ${
+                              isBeingDragged ? 'opacity-40 scale-[0.98] ring-2 ring-white' : ''
+                            } ${
+                              barDraggable && !pickTarget
+                                ? 'cursor-grab active:cursor-grabbing'
+                                : ''
+                            } ${
                               isVillaPattern
                                 ? 'text-gold-text border-gold/40 border-dashed bg-[repeating-linear-gradient(45deg,transparent,transparent_5px,rgba(212,160,23,0.12)_5px,rgba(212,160,23,0.12)_10px)]'
                                 : isVillaBlockPattern
@@ -519,7 +741,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 🔒 {t('calendar.childRoomOfBlockedVilla')} ({matchingItem.unit_blocks?.reason || t('unitStatus.blocked')})
                               </span>
                             ) : matchingItem.bookings ? (
-                              <div className="flex items-center justify-between w-full min-w-0 gap-1.5">
+                              <div className={`flex items-center justify-between w-full min-w-0 gap-1.5 ${barResizable ? 'pe-2.5 sm:pe-2' : ''}`}>
                                 <div className="flex items-center gap-1 min-w-0">
                                   <span className="shrink-0 text-[10px]">
                                     {matchingItem.bookings.status === 'checked_in'
@@ -556,6 +778,24 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 🔒 {matchingItem.unit_blocks?.reason || t('unitStatus.blocked')}
                               </span>
                             )}
+
+                            {/* Checkout-edge Resize Handle (enabled for BOTH confirmed & checked_in) */}
+                            {barResizable && matchingItem.bookings && !pickTarget && (
+                              <div
+                                role="slider"
+                                aria-label={t('calendar.extendHandleTooltip')}
+                                title={t('calendar.extendHandleTooltip')}
+                                onPointerDown={(e) => {
+                                  if (matchingItem.bookings) {
+                                    startPointerGesture(e, 'resize-end', matchingItem.bookings, unit);
+                                  }
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute top-0 bottom-0 end-0 w-6 sm:w-4 flex items-center justify-end pe-0.5 cursor-ew-resize touch-none z-20 group/handle"
+                              >
+                                <span className="w-1 h-4 sm:h-5 rounded-full bg-white/75 group-hover/handle:bg-white shadow-xs transition-all group-hover/handle:scale-y-110" />
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -579,7 +819,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
       </div>
 
       {/* Floating Hover Card (Tooltip) */}
-      {hoveredData && (hoveredData.item.bookings || hoveredData.item.unit_blocks) && (
+      {!dragState && hoveredData && (hoveredData.item.bookings || hoveredData.item.unit_blocks) && (
         <div
           style={{
             position: 'fixed',
@@ -827,6 +1067,26 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                     🚪 {t('booking.checkOutBtn')}
                   </Button>
                 )}
+                {(selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleQuickMoveModeClick}
+                      className="font-semibold border-navy/30 text-navy"
+                    >
+                      🔄 {t('calendar.moveQuickActionBtn')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleQuickExtendClick}
+                      className="font-semibold border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100"
+                    >
+                      ⏱️ {t('calendar.extendQuickActionBtn')}
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -849,9 +1109,75 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 {t('common.close')}
               </Button>
             </div>
+            {(selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
+              <div className="text-[11px] text-muted text-center pt-1">
+                💡 {t('calendar.quickActionMoveHint')}
+              </div>
+            )}
           </div>
         )}
       </Modal>
+
+      {/* Floating Drag/Resize Ghost Indicator */}
+      {dragState && (
+        <div
+          style={{
+            position: 'fixed',
+            top: Math.max(12, Math.min(dragState.clientY - 58, window.innerHeight - 108)),
+            left: Math.max(12, Math.min(dragState.clientX - 115, window.innerWidth - 252)),
+          }}
+          className={`z-[60] pointer-events-none rounded-xl px-3 py-2 shadow-2xl border-2 text-xs min-w-[220px] max-w-[260px] text-start ${
+            dragState.proposal.conflict
+              ? 'bg-danger text-white border-white/50'
+              : 'bg-navy text-white border-emerald-400'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-black truncate">
+              {dragState.booking.guests?.full_name || dragState.booking.code}
+            </span>
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                dragState.proposal.conflict
+                  ? 'bg-white/25 text-white'
+                  : 'bg-emerald-500 text-white'
+              }`}
+            >
+              {dragState.proposal.conflict
+                ? `⚠️ ${t('calendar.dropConflictBadge')}`
+                : `✓ ${t('calendar.dropValidBadge')}`}
+            </span>
+          </div>
+          <div className="text-[11px] font-bold text-gold-light mt-0.5 truncate">
+            {getActionBadgeLabel(dragState.proposal.actionType) || dragState.proposal.targetUnit.name}
+          </div>
+          <div className="text-[10px] opacity-90 truncate mt-0.5">
+            {dragState.proposal.targetUnit.name} •{' '}
+            <span className="font-mono" dir="ltr">
+              {dragState.proposal.newCheckIn} → {dragState.proposal.newCheckOut}
+            </span>
+          </div>
+          {dragState.proposal.conflict && (
+            <div className="text-[10px] font-semibold mt-1 text-white/95 line-clamp-2">
+              {formatConflictText(dragState.proposal.conflict)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Calendar Action Confirmation Modal (Move / Reassign / Modify Dates / Extend) */}
+      <CalendarActionConfirmModal
+        isOpen={isActionModalOpen}
+        proposal={proposedAction}
+        onClose={() => {
+          setIsActionModalOpen(false);
+          setProposedAction(null);
+        }}
+        onSuccess={() => {
+          setIsActionModalOpen(false);
+          setProposedAction(null);
+        }}
+      />
     </div>
   );
 };

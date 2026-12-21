@@ -5,6 +5,7 @@ import { nightsBetween } from '../lib/dates';
 export interface CalendarBookingDetails {
   id: string;
   code: string;
+  guest_id?: string | null;
   status: string;
   source_code: string;
   unit_id: number;
@@ -63,6 +64,7 @@ export async function fetchCalendar(from: string, to: string): Promise<CalendarO
       bookings (
         id,
         code,
+        guest_id,
         status,
         source_code,
         unit_id,
