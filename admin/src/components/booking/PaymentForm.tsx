@@ -13,6 +13,7 @@ import {
 } from '../../lib/bookingHelpers';
 import { formatIDRWithCommas } from '../../lib/money';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
+import { isSnapshotDirty } from '../../lib/unsavedChanges';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { MoneyInput } from '../ui/MoneyInput';
@@ -40,6 +41,7 @@ export interface PaymentFormProps {
   onSubmit: (data: PaymentInsert | PaymentUpdate, options?: PaymentSubmitOptions) => Promise<void>;
   loading?: boolean;
   onCancel?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const PaymentForm: React.FC<PaymentFormProps> = ({
@@ -57,6 +59,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   onSubmit,
   loading = false,
   onCancel,
+  onDirtyChange,
 }) => {
   const { t } = useI18n();
   const { showToast } = useToast();
@@ -105,6 +108,40 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
   const [methodError, setMethodError] = useState<string | null>(null);
   const [paidOnError, setPaidOnError] = useState<string | null>(null);
   const [addOverpaymentToTotal, setAddOverpaymentToTotal] = useState<boolean>(!isEdit);
+
+  // Capture initial baseline snapshot once at mount
+  const baselineRef = useRef({
+    isRefund: initialIsRefund,
+    amount: initialAmount > 0 ? initialAmount : 0,
+    method: initialMethod,
+    paidOn:
+      isEdit && initialPayment?.paid_on
+        ? resolveEnforcedPaymentDate({
+            method: initialMethod,
+            bookingCheckIn,
+            requestedPaidOn: initialPayment.paid_on,
+          })
+        : isAppPaymentDateLocked(initialMethod, bookingCheckIn) && bookingCheckIn
+        ? bookingCheckIn
+        : !initialMethod || isManualPaymentDateRequired(initialMethod)
+        ? ''
+        : defaultPaidOn || todayISO(),
+    reference: initialPayment?.reference || (!isEdit ? computeDefaultRef(initialMethod) : ''),
+    notes: initialPayment?.notes || '',
+  });
+
+  const isDirty = isSnapshotDirty(baselineRef.current, {
+    isRefund,
+    amount,
+    method,
+    paidOn,
+    reference,
+    notes,
+  });
+
+  React.useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const isDateLocked = isAppPaymentDateLocked(method, bookingCheckIn);
   const isManualDate = !isEdit && isManualPaymentDateRequired(method);
@@ -202,6 +239,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
+      onDirtyChange?.(false);
       await onSubmit(payload, submitOptions);
     } else {
       const payload: PaymentInsert = {
@@ -212,6 +250,7 @@ export const PaymentForm: React.FC<PaymentFormProps> = ({
         reference: reference.trim() || null,
         notes: notes.trim() || null,
       };
+      onDirtyChange?.(false);
       await onSubmit(payload, submitOptions);
     }
   };

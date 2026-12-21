@@ -13,6 +13,7 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
   loading?: boolean;
+  zIndexClass?: string;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -25,6 +26,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelLabel,
   variant = 'danger',
   loading = false,
+  zIndexClass,
 }) => {
   const { t } = useI18n();
 
@@ -34,6 +36,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       onClose={onClose}
       title={title}
       maxWidth="sm"
+      zIndexClass={zIndexClass}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={loading}>

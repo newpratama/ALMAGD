@@ -9,10 +9,12 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { Badge } from '../ui/Badge';
 import { Spinner } from '../ui/Spinner';
 import { IdlePrefetcher } from '../data/IdlePrefetcher';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 
 export const AppShell: React.FC = () => {
   const { staff, role, signOut } = useAuth();
   const { t, lang } = useI18n();
+  const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
   const isAr = lang === 'ar';
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -113,7 +115,18 @@ export const AppShell: React.FC = () => {
 
             <button
               type="button"
-              onClick={signOut}
+              onClick={() =>
+                confirmIfDirty(
+                  () => {
+                    allowNextNavigation();
+                    void signOut();
+                  },
+                  {
+                    message: t('unsaved.logoutMessage'),
+                    confirmLabel: t('unsaved.leaveBtn'),
+                  }
+                )
+              }
               className="text-xs font-medium text-danger hover:text-danger/80 p-1.5 rounded-lg border border-danger/20 hover:bg-danger/10 transition"
               title={t('nav.logout')}
             >

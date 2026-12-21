@@ -48,10 +48,12 @@ import { Table, Thead, Tbody, Tr, Th, Td } from '../components/ui/Table';
 import { Modal } from '../components/ui/Modal';
 import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
+import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
 
 export const AttendancePage: React.FC = () => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
   const isAr = lang === 'ar';
 
   // Date selection state (default today)
@@ -77,14 +79,17 @@ export const AttendancePage: React.FC = () => {
 
   // Settings form draft state
   const [settingsDraft, setSettingsDraft] = useState<AttendanceSettings | null>(null);
+  const [initialSettingsDraftJson, setInitialSettingsDraftJson] = useState<string>('');
   const [newEmpName, setNewEmpName] = useState('');
   const [newEmpRole, setNewEmpRole] = useState('');
   const [newEmpPin, setNewEmpPin] = useState('');
 
   // Manual punch form state
   const [manualStaffId, setManualStaffId] = useState('');
+  const [initialManualStaffId, setInitialManualStaffId] = useState('');
   const [manualPunchType, setManualPunchType] = useState<'check_in' | 'check_out'>('check_in');
   const [manualTime, setManualTime] = useState('08:00');
+  const [initialManualTime, setInitialManualTime] = useState('08:00');
   const [manualNote, setManualNote] = useState('');
 
   // Daily calculated attendance
@@ -142,17 +147,32 @@ export const AttendancePage: React.FC = () => {
   // Open settings modal and clone draft
   const handleOpenSettings = () => {
     if (settings) {
-      setSettingsDraft({
+      const cloned: AttendanceSettings = {
         ...settings,
         pinMapping: { ...(settings.pinMapping || {}) },
         customEmployees: [...(settings.customEmployees || [])],
-      });
+      };
+      setSettingsDraft(cloned);
+      setInitialSettingsDraftJson(JSON.stringify(cloned));
       setNewEmpName('');
       setNewEmpRole('');
       setNewEmpPin('');
     }
     setIsSettingsOpen(true);
   };
+
+  const isSettingsDirty =
+    Boolean(settingsDraft) &&
+    (JSON.stringify(settingsDraft) !== initialSettingsDraftJson ||
+      newEmpName.trim() !== '' ||
+      newEmpRole.trim() !== '' ||
+      newEmpPin.trim() !== '');
+
+  const isManualPunchDirty =
+    manualStaffId !== initialManualStaffId ||
+    manualPunchType !== 'check_in' ||
+    manualTime !== initialManualTime ||
+    manualNote.trim() !== '';
 
   const handleAddCustomEmployee = () => {
     if (!settingsDraft) return;
@@ -409,7 +429,13 @@ export const AttendancePage: React.FC = () => {
             variant="secondary"
             size="sm"
             onClick={() => {
-              setManualStaffId(dailyAttendance[0]?.staffId || staffList[0]?.id || '');
+              const defaultStaffId = dailyAttendance[0]?.staffId || staffList[0]?.id || '';
+              setManualStaffId(defaultStaffId);
+              setInitialManualStaffId(defaultStaffId);
+              setManualPunchType('check_in');
+              setManualTime('08:00');
+              setInitialManualTime('08:00');
+              setManualNote('');
               setIsManualPunchOpen(true);
             }}
             className="bg-white/10 hover:bg-white/20 text-white border-white/20 shadow-xs"
@@ -858,13 +884,22 @@ export const AttendancePage: React.FC = () => {
           onClose={() => setIsSettingsOpen(false)}
           title={isAr ? 'إعدادات جهاز البصمة وربط الموظفين' : 'Pengaturan Mesin & PIN Karyawan'}
           maxWidth="2xl"
+          hasUnsavedChanges={isSettingsDirty && !saveSettingsMutation.isPending}
           footer={
             <div className="flex items-center justify-between w-full">
               <span className="text-xs text-muted">
                 {isAr ? 'يتم حفظ الإعدادات سحابياً لجميع الأجهزة' : 'Disimpan di cloud'}
               </span>
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setIsSettingsOpen(false)}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    confirmIfDirty(() => setIsSettingsOpen(false), {
+                      isDirtyOverride: isSettingsDirty && !saveSettingsMutation.isPending,
+                    })
+                  }
+                >
                   {isAr ? 'إلغاء' : 'Batal'}
                 </Button>
                 <Button
@@ -1249,9 +1284,18 @@ export const AttendancePage: React.FC = () => {
           onClose={() => setIsManualPunchOpen(false)}
           title={isAr ? 'تسجيل حركة بصمة يدوية' : 'Input Scan Manual'}
           maxWidth="md"
+          hasUnsavedChanges={isManualPunchDirty && !addManualPunchMutation.isPending}
           footer={
             <div className="flex items-center justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setIsManualPunchOpen(false)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  confirmIfDirty(() => setIsManualPunchOpen(false), {
+                    isDirtyOverride: isManualPunchDirty && !addManualPunchMutation.isPending,
+                  })
+                }
+              >
                 {isAr ? 'إلغاء' : 'Batal'}
               </Button>
               <Button

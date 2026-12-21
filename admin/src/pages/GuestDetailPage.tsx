@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n/I18nProvider';
 import { useGuest, useGuestHistory, useUpdateGuest } from '../api/guests';
@@ -15,6 +15,7 @@ import { Table, Thead, Tbody, Tr, Th, Td } from '../components/ui/Table';
 import { GuestForm } from '../components/guest/GuestForm';
 import { IdPhotoUpload } from '../components/guest/IdPhotoUpload';
 import { useToast } from '../components/ui/Toast';
+import { useUnsavedChangesGuard } from '../components/ui/UnsavedChangesProvider';
 import { friendlyError } from '../lib/errors';
 
 export const GuestDetailPage: React.FC = () => {
@@ -26,6 +27,9 @@ export const GuestDetailPage: React.FC = () => {
   const { data: guest, isLoading: loadingGuest, error: guestError, refetch: refetchGuest } = useGuest(id);
   const { data: history = [], isLoading: loadingHistory } = useGuestHistory(id);
   const updateGuestMutation = useUpdateGuest();
+  const [isGuestDirty, setIsGuestDirty] = useState(false);
+
+  useUnsavedChangesGuard(isGuestDirty);
 
   if (loadingGuest) {
     return (
@@ -118,10 +122,19 @@ export const GuestDetailPage: React.FC = () => {
         {/* Left Column: Editable Form and ID Photo */}
         <div className="lg:col-span-1 space-y-6">
           <Card>
-            <h2 className="text-base font-bold text-navy mb-4">{t('guest.title')}</h2>
+            <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+              <h2 className="text-base font-bold text-navy">{t('guest.title')}</h2>
+              {isGuestDirty && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  {t('unsaved.badge')}
+                </span>
+              )}
+            </div>
             <GuestForm
               initialData={guest}
               onSubmit={handleUpdate}
+              onDirtyChange={setIsGuestDirty}
               loading={updateGuestMutation.isPending}
             />
           </Card>

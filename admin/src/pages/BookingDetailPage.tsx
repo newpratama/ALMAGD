@@ -49,6 +49,7 @@ import { PaymentForm } from '../components/booking/PaymentForm';
 import type { PaymentSubmitOptions } from '../components/booking/PaymentForm';
 import { BookingForm } from '../components/booking/BookingForm';
 import { useToast } from '../components/ui/Toast';
+import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
 
 function formatLocalizedNote(note: string | null | undefined, lang: string): string {
   if (!note) return '—';
@@ -70,6 +71,7 @@ export const BookingDetailPage: React.FC = () => {
   const { role } = useAuth();
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
   const queryClient = useQueryClient();
 
   const isManager = role === 'manager';
@@ -77,7 +79,10 @@ export const BookingDetailPage: React.FC = () => {
 
   // Modals & Dialogs state
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isEditBookingDirty, setIsEditBookingDirty] = useState(false);
   const [isAddPaymentOpen, setIsAddPaymentOpen] = useState(false);
+  const [isAddPaymentDirty, setIsAddPaymentDirty] = useState(false);
+  const [isEditPaymentDirty, setIsEditPaymentDirty] = useState(false);
 
   useEffect(() => {
     if (searchParams.get('action') === 'pay') {
@@ -754,8 +759,12 @@ export const BookingDetailPage: React.FC = () => {
       {/* Add Payment Modal */}
       <Modal
         isOpen={isAddPaymentOpen}
-        onClose={() => setIsAddPaymentOpen(false)}
+        onClose={() => {
+          setIsAddPaymentDirty(false);
+          setIsAddPaymentOpen(false);
+        }}
         title={t('booking.addPayment')}
+        hasUnsavedChanges={isAddPaymentDirty}
       >
         <PaymentForm
           bookingId={bookingId}
@@ -768,15 +777,28 @@ export const BookingDetailPage: React.FC = () => {
           defaultPaidOn={isOtaSource(booking.source_code) ? booking.check_in : undefined}
           defaultAmount={Math.max(0, Number(booking.balance || 0))}
           onSubmit={handlePaymentSubmit}
-          onCancel={() => setIsAddPaymentOpen(false)}
+          onDirtyChange={setIsAddPaymentDirty}
+          onCancel={() =>
+            confirmIfDirty(
+              () => {
+                setIsAddPaymentDirty(false);
+                setIsAddPaymentOpen(false);
+              },
+              { isDirtyOverride: isAddPaymentDirty }
+            )
+          }
         />
       </Modal>
 
       {/* Edit Payment Modal */}
       <Modal
         isOpen={Boolean(editingPayment)}
-        onClose={() => setEditingPayment(null)}
+        onClose={() => {
+          setIsEditPaymentDirty(false);
+          setEditingPayment(null);
+        }}
         title={t('common.edit')}
+        hasUnsavedChanges={isEditPaymentDirty}
       >
         {editingPayment && (
           <PaymentForm
@@ -789,7 +811,16 @@ export const BookingDetailPage: React.FC = () => {
             defaultOtaRef={booking.ota_reference}
             initialPayment={editingPayment}
             onSubmit={handlePaymentSubmit}
-            onCancel={() => setEditingPayment(null)}
+            onDirtyChange={setIsEditPaymentDirty}
+            onCancel={() =>
+              confirmIfDirty(
+                () => {
+                  setIsEditPaymentDirty(false);
+                  setEditingPayment(null);
+                },
+                { isDirtyOverride: isEditPaymentDirty }
+              )
+            }
           />
         )}
       </Modal>
@@ -806,17 +837,31 @@ export const BookingDetailPage: React.FC = () => {
       {/* Edit Booking Modal */}
       <Modal
         isOpen={isEditModalOpen}
-        onClose={() => setIsEditModalOpen(false)}
+        onClose={() => {
+          setIsEditBookingDirty(false);
+          setIsEditModalOpen(false);
+        }}
         title={t('booking.editTitle')}
+        hasUnsavedChanges={isEditBookingDirty}
       >
         <BookingForm
           initialBooking={booking as unknown as import('../api/bookings').Booking}
+          onDirtyChange={setIsEditBookingDirty}
           onSuccess={() => {
+            setIsEditBookingDirty(false);
             setIsEditModalOpen(false);
             refetchBooking();
             refetchPayments();
           }}
-          onCancel={() => setIsEditModalOpen(false)}
+          onCancel={() =>
+            confirmIfDirty(
+              () => {
+                setIsEditBookingDirty(false);
+                setIsEditModalOpen(false);
+              },
+              { isDirtyOverride: isEditBookingDirty }
+            )
+          }
         />
       </Modal>
 

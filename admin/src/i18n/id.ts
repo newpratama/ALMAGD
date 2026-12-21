@@ -965,6 +965,21 @@ export const id = {
     penaltyAmountRequired: 'Mohon masukkan jumlah denda yang valid (lebih dari 0 dan maksimal {max})',
     shiftDeviceRequired: 'SN mesin, API Token, serta jam masuk & pulang wajib diisi',
   },
+  unsaved: {
+    title: 'Perubahan Belum Disimpan',
+    leavePageMessage: 'Anda memiliki perubahan yang belum disimpan di halaman ini. Jika meninggalkan halaman sekarang, data yang dimasukkan akan hilang.',
+    closeModalMessage: 'Ada data yang belum disimpan. Apakah Anda yakin ingin menutup dan mengabaikan perubahan?',
+    logoutMessage: 'Anda masih memiliki perubahan yang belum disimpan. Keluar sekarang dan abaikan perubahan?',
+    stayBtn: 'Tetap di Sini',
+    discardBtn: 'Abaikan Perubahan',
+    leaveBtn: 'Keluar Tanpa Simpan',
+    badge: 'Belum disimpan',
+    draftRestoredTitle: 'Draf booking belum disimpan dipulihkan',
+    draftRestoredDesc: 'Data yang sebelumnya Anda isi disimpan otomatis agar tidak hilang. Anda dapat melanjutkan atau mulai ulang.',
+    discardDraftBtn: 'Hapus Draf & Mulai Ulang',
+    draftClearedToast: 'Draf dihapus dan formulir dikembalikan ke awal.',
+    inlineGuestDiscardMessage: 'Data tamu baru belum disimpan. Apakah Anda ingin membatalkannya?',
+  },
 };
 
 export type TranslationKey = string;

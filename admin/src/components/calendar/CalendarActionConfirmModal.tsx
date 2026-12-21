@@ -8,6 +8,7 @@ import { MoneyInput } from '../ui/MoneyInput';
 import { Spinner } from '../ui/Spinner';
 import { Badge } from '../ui/Badge';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 import { formatIDR } from '../../lib/money';
 import { addDaysISO, formatDateHuman, nightsBetween, todayISO } from '../../lib/dates';
 import { friendlyError } from '../../lib/errors';
@@ -78,6 +79,7 @@ export const CalendarActionConfirmModal: React.FC<CalendarActionConfirmModalProp
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
   const queryClient = useQueryClient();
 
   const today = todayISO();
@@ -455,18 +457,25 @@ export const CalendarActionConfirmModal: React.FC<CalendarActionConfirmModalProp
   const hasDifferentUnitRate =
     pricing.targetUnitRate > 0 && pricing.targetUnitRate !== pricing.currentNightlyRate;
 
+  const isCustomizedDirty = moveReasonCustom.trim().length > 0 || priceMode === 'custom';
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={t('calendar.confirmActionTitle')}
       maxWidth="lg"
+      hasUnsavedChanges={isCustomizedDirty && !isSubmitting}
       footer={
         <div className="flex items-center justify-end gap-2 w-full pb-[env(safe-area-inset-bottom)]">
           <Button
             variant="secondary"
             size="sm"
-            onClick={onClose}
+            onClick={() =>
+              confirmIfDirty(onClose, {
+                isDirtyOverride: isCustomizedDirty && !isSubmitting,
+              })
+            }
             disabled={isSubmitting}
             className="min-h-10"
           >

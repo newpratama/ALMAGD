@@ -18,6 +18,7 @@ import {
 import { friendlyError } from '../../lib/errors';
 import { formatMissingFieldsMessage } from '../../lib/validation';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 
 export interface TransferUnitModalProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ export const TransferUnitModal: React.FC<TransferUnitModalProps> = ({
   const { t, lang } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
 
   const today = todayISO();
   const checkIn = booking.check_in || today;
@@ -359,6 +361,7 @@ export const TransferUnitModal: React.FC<TransferUnitModalProps> = ({
         );
         onSuccess();
         onClose();
+        allowNextNavigation();
         navigate(`/bookings/${newBooking.id}`);
         return;
       }
@@ -405,15 +408,29 @@ export const TransferUnitModal: React.FC<TransferUnitModalProps> = ({
     }
   };
 
+  const isDirty =
+    selectedUnitId !== null ||
+    reason.trim() !== '' ||
+    transferDate !== initialTransferDate ||
+    priceMode !== 'keep' ||
+    executionMode !== 'split';
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={t('scenarios.transferModalTitle')}
       maxWidth="md"
+      hasUnsavedChanges={isDirty && !isSubmitting}
       footer={
         <div className="flex items-center justify-end gap-2 w-full">
-          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              confirmIfDirty(onClose, { isDirtyOverride: isDirty && !isSubmitting })
+            }
+            disabled={isSubmitting}
+          >
             {t('common.cancel')}
           </Button>
           <Button

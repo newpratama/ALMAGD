@@ -11,6 +11,7 @@ import { updateBooking, type BookingOverview } from '../../api/bookings';
 import { fetchAvailableUnits } from '../../api/units';
 import { friendlyError } from '../../lib/errors';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 
 export interface ExtendStayModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export const ExtendStayModal: React.FC<ExtendStayModalProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
 
   const currentCheckOut = booking.check_out || '';
   const currentTotal = Number(booking.total_amount || 0);
@@ -146,6 +148,9 @@ export const ExtendStayModal: React.FC<ExtendStayModalProps> = ({
     }
   };
 
+  const defaultCheckOut = currentCheckOut ? addDaysISO(currentCheckOut, 1) : addDaysISO(todayISO(), 1);
+  const isDirty = newCheckOut !== defaultCheckOut || extraAmount !== ratePerNight;
+
   const newTotal = currentTotal + extraAmount;
   const newBalance = Number(booking.balance || 0) + extraAmount;
 
@@ -155,9 +160,16 @@ export const ExtendStayModal: React.FC<ExtendStayModalProps> = ({
       onClose={onClose}
       title={t('scenarios.extendStayModalTitle')}
       maxWidth="md"
+      hasUnsavedChanges={isDirty && !isSubmitting}
       footer={
         <div className="flex items-center justify-end gap-2 w-full">
-          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              confirmIfDirty(onClose, { isDirtyOverride: isDirty && !isSubmitting })
+            }
+            disabled={isSubmitting}
+          >
             {t('common.cancel')}
           </Button>
           <Button

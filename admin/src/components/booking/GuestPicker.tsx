@@ -11,26 +11,41 @@ import { Spinner } from '../ui/Spinner';
 import { GuestForm } from '../guest/GuestForm';
 import { useToast } from '../ui/Toast';
 import { friendlyError } from '../../lib/errors';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 
 export interface GuestPickerProps {
   selectedGuestId: string | null;
   onSelectGuest: (guest: Guest | null) => void;
   error?: string;
+  onInlineDirtyChange?: (dirty: boolean) => void;
 }
 
 export const GuestPicker: React.FC<GuestPickerProps> = ({
   selectedGuestId,
   onSelectGuest,
   error,
+  onInlineDirtyChange,
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [inlineGuestDirty, setInlineGuestDirty] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [recentGuest, setRecentGuest] = useState<Guest | null>(null);
+
+  useEffect(() => {
+    onInlineDirtyChange?.(isCreatingNew && inlineGuestDirty);
+  }, [isCreatingNew, inlineGuestDirty, onInlineDirtyChange]);
+
+  const closeInlineGuestForm = () => {
+    setIsCreatingNew(false);
+    setInlineGuestDirty(false);
+    onInlineDirtyChange?.(false);
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -60,7 +75,7 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
       setRecentGuest(created);
       showToast('success', t('guest.guestSaved'));
       onSelectGuest(created);
-      setIsCreatingNew(false);
+      closeInlineGuestForm();
       setSearchInput('');
     } catch (err) {
       showToast('error', t(friendlyError(err)));
@@ -82,8 +97,15 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
             variant="ghost"
             size="sm"
             onClick={() => {
-              setIsCreatingNew(!isCreatingNew);
-              setIsDropdownOpen(false);
+              if (isCreatingNew) {
+                confirmIfDirty(closeInlineGuestForm, {
+                  isDirtyOverride: inlineGuestDirty,
+                  message: t('unsaved.inlineGuestDiscardMessage'),
+                });
+              } else {
+                setIsCreatingNew(true);
+                setIsDropdownOpen(false);
+              }
             }}
           >
             {isCreatingNew ? t('common.cancel') : t('guest.newGuest')}
@@ -143,12 +165,18 @@ export const GuestPicker: React.FC<GuestPickerProps> = ({
             onSelectExistingGuest={(existing) => {
               setRecentGuest(existing);
               onSelectGuest(existing);
-              setIsCreatingNew(false);
+              closeInlineGuestForm();
               setSearchInput('');
             }}
             existingGuestAction="select"
             loading={createGuestMutation.isPending}
-            onCancel={() => setIsCreatingNew(false)}
+            onDirtyChange={setInlineGuestDirty}
+            onCancel={() =>
+              confirmIfDirty(closeInlineGuestForm, {
+                isDirtyOverride: inlineGuestDirty,
+                message: t('unsaved.inlineGuestDiscardMessage'),
+              })
+            }
           />
         </div>
       ) : (

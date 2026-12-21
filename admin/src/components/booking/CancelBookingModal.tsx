@@ -11,6 +11,7 @@ import { createPayment, deleteBookingPayments } from '../../api/payments';
 import { broadcastDataChange } from '../../lib/broadcast';
 import { friendlyError } from '../../lib/errors';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 import {
   isAppPaymentDateLocked,
   isOtaSource,
@@ -34,6 +35,7 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
 }) => {
   const { t } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
 
   const isOta = isOtaSource(booking.source_code);
   const sourceName =
@@ -291,15 +293,38 @@ export const CancelBookingModal: React.FC<CancelBookingModalProps> = ({
     }
   };
 
+  const defaultPolicy = isNoShow ? 'full_penalty' : 'full_refund';
+  const defaultUnpaidPolicy = isNoShow ? 'unpaid_fee' : 'unpaid_free';
+  const defaultDate = isOta && booking.check_in ? booking.check_in : todayISO();
+  const isDirty =
+    policy !== defaultPolicy ||
+    customPenalty !== 0 ||
+    refundMode !== 'void' ||
+    refundMethod !== '' ||
+    refundDate !== defaultDate ||
+    unpaidPolicy !== defaultUnpaidPolicy ||
+    unpaidFeeAmount !== totalAmount ||
+    recordFeePaymentNow !== true ||
+    feeMethod !== '' ||
+    feePaidOn !== (booking.check_in || todayISO()) ||
+    feeReference !== (booking.ota_reference || '');
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={isNoShow ? t('scenarios.noShowModalTitle') : t('scenarios.cancelModalTitle')}
       maxWidth="lg"
+      hasUnsavedChanges={isDirty && !isSubmitting}
       footer={
         <div className="flex items-center justify-end gap-2 w-full">
-          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              confirmIfDirty(onClose, { isDirtyOverride: isDirty && !isSubmitting })
+            }
+            disabled={isSubmitting}
+          >
             {t('common.cancel')}
           </Button>
           <Button

@@ -50,6 +50,14 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { GuestPicker } from './GuestPicker';
 import { UnitPicker } from './UnitPicker';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
+import {
+  clearNewBookingDraft,
+  isBookingFormDirty,
+  loadNewBookingDraft,
+  saveNewBookingDraft,
+  type BookingDirtyBaseline,
+} from '../../lib/unsavedChanges';
 
 export interface BookingFormProps {
   initialBooking?: Booking;
@@ -61,6 +69,9 @@ export interface BookingFormProps {
   preselectedOtaRef?: string | null;
   onSuccess: (bookingId: string) => void;
   onCancel?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  enableDraftPersistence?: boolean;
+  draftScopeKey?: string;
 }
 
 interface ExtraUnitSlot {
@@ -79,83 +90,159 @@ export const BookingForm: React.FC<BookingFormProps> = ({
   preselectedOtaRef,
   onSuccess,
   onCancel,
+  onDirtyChange,
+  enableDraftPersistence = false,
+  draftScopeKey,
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { allowNextNavigation } = useOptionalUnsavedChanges();
 
   const isEdit = Boolean(initialBooking);
 
-  // Form states
+  // Price mode: 'per_night' or 'total'
+  const [initialPricing] = useState(() => getInitialBookingPricingState(initialBooking));
+
+  // Capture clean baseline defaults once on mount
+  const [initialBaseline] = useState<BookingDirtyBaseline>(() => {
+    const defaultCheckIn = initialBooking?.check_in || preselectedFrom || todayISO();
+    const defaultCheckOut =
+      initialBooking?.check_out ||
+      (preselectedTo && preselectedTo > (preselectedFrom || todayISO())
+        ? preselectedTo
+        : addDaysISO(preselectedFrom || todayISO(), 1));
+    const defaultSource = initialBooking?.source_code || preselectedSource || 'walk_in';
+    const defaultDueDate =
+      initialBooking && isOtaSource(initialBooking.source_code)
+        ? initialBooking.check_in
+        : initialBooking?.due_date ||
+          (preselectedSource && isOtaSource(preselectedSource)
+            ? preselectedFrom || todayISO()
+            : '');
+    return {
+      guestId: initialBooking?.guest_id || preselectedGuestId || null,
+      unitId: initialBooking?.unit_id || preselectedUnitId || null,
+      checkIn: defaultCheckIn,
+      checkOut: defaultCheckOut,
+      adults: initialBooking?.adults ?? 1,
+      children: initialBooking?.children ?? 0,
+      sourceCode: defaultSource,
+      otaReference: initialBooking?.ota_reference || preselectedOtaRef || '',
+      dueDate: defaultDueDate,
+      notes: initialBooking?.notes || '',
+      totalAmount: initialPricing.totalAmount,
+      pricePerNight: initialPricing.pricePerNight,
+      commissionableInput: initialPricing.commissionableInput,
+      firstPaymentMode: 'full',
+      paymentMethod: isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : '',
+      paymentPaidOn: '',
+      paymentRef: initialBooking?.ota_reference || preselectedOtaRef || '',
+    };
+  });
+
+  // Restore saved session draft once on mount (for NewBookingPage only)
+  const [restoredDraft] = useState(() => {
+    if (!enableDraftPersistence || isEdit || !draftScopeKey) return null;
+    return loadNewBookingDraft(draftScopeKey);
+  });
+  const [draftRestored, setDraftRestored] = useState<boolean>(Boolean(restoredDraft));
+  const [inlineGuestDirty, setInlineGuestDirty] = useState<boolean>(false);
+
+  // Form states (hydrated from restoredDraft when present)
   const [guestId, setGuestId] = useState<string | null>(
-    initialBooking?.guest_id || preselectedGuestId || null
+    restoredDraft ? restoredDraft.data.guestId : initialBaseline.guestId
   );
-  const [guestName, setGuestName] = useState<string | null>(null);
+  const [guestName, setGuestName] = useState<string | null>(
+    restoredDraft ? restoredDraft.data.guestName : null
+  );
   const [duplicateMatches, setDuplicateMatches] = useState<DuplicateBookingMatch[]>([]);
   const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
   const [pendingDuplicateMatches, setPendingDuplicateMatches] = useState<DuplicateBookingMatch[]>([]);
 
   useEffect(() => {
-    if (!initialBooking && preselectedGuestId && !guestId) {
+    if (!initialBooking && preselectedGuestId && !guestId && !draftRestored) {
       setGuestId(preselectedGuestId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselectedGuestId, initialBooking]);
   const [checkIn, setCheckIn] = useState<string>(
-    initialBooking?.check_in || preselectedFrom || todayISO()
+    restoredDraft ? restoredDraft.data.checkIn : initialBaseline.checkIn
   );
   const [checkOut, setCheckOut] = useState<string>(
-    initialBooking?.check_out ||
-      (preselectedTo && preselectedTo > (preselectedFrom || todayISO())
-        ? preselectedTo
-        : addDaysISO(preselectedFrom || todayISO(), 1))
+    restoredDraft ? restoredDraft.data.checkOut : initialBaseline.checkOut
   );
-  const [adults, setAdults] = useState<number>(initialBooking?.adults ?? 1);
-  const [children, setChildren] = useState<number>(initialBooking?.children ?? 0);
+  const [adults, setAdults] = useState<number>(
+    restoredDraft ? restoredDraft.data.adults : initialBaseline.adults
+  );
+  const [children, setChildren] = useState<number>(
+    restoredDraft ? restoredDraft.data.children : initialBaseline.children
+  );
   const [unitId, setUnitId] = useState<number | null>(
-    initialBooking?.unit_id || preselectedUnitId || null
+    restoredDraft ? restoredDraft.data.unitId : initialBaseline.unitId
   );
   const [primaryUnit, setPrimaryUnit] = useState<Unit | null>(null);
-  const [extraUnits, setExtraUnits] = useState<ExtraUnitSlot[]>([]);
-  const [isManualPrice, setIsManualPrice] = useState<boolean>(isEdit);
+  const [extraUnits, setExtraUnits] = useState<ExtraUnitSlot[]>(() => {
+    if (!restoredDraft || !Array.isArray(restoredDraft.data.extraUnitIds)) return [];
+    return restoredDraft.data.extraUnitIds.map((uid, idx) => ({
+      key: `draft-${idx}-${uid ?? 'empty'}`,
+      unitId: uid ?? null,
+      unit: null,
+    }));
+  });
+  const [isManualPrice, setIsManualPrice] = useState<boolean>(
+    restoredDraft ? restoredDraft.data.isManualPrice : isEdit
+  );
 
-  // Price mode: 'per_night' or 'total'
-  const [initialPricing] = useState(() => getInitialBookingPricingState(initialBooking));
-  const [priceMode, setPriceMode] = useState<'per_night' | 'total'>('total');
-  const [pricePerNight, setPricePerNight] = useState<number>(initialPricing.pricePerNight);
+  const [priceMode, setPriceMode] = useState<'per_night' | 'total'>(
+    restoredDraft ? restoredDraft.data.priceMode : 'total'
+  );
+  const [pricePerNight, setPricePerNight] = useState<number>(
+    restoredDraft ? restoredDraft.data.pricePerNight : initialBaseline.pricePerNight
+  );
   const [sourceCode, setSourceCode] = useState<string>(
-    initialBooking?.source_code || preselectedSource || 'walk_in'
+    restoredDraft ? restoredDraft.data.sourceCode : initialBaseline.sourceCode
   );
   const isOtaCommissionable = isOtaCommissionableSource(sourceCode);
   const [commissionableInput, setCommissionableInput] = useState<number>(
-    initialPricing.commissionableInput
+    restoredDraft ? restoredDraft.data.commissionableInput : initialBaseline.commissionableInput
   );
-  const [totalAmount, setTotalAmount] = useState<number>(initialPricing.totalAmount);
+  const [totalAmount, setTotalAmount] = useState<number>(
+    restoredDraft ? restoredDraft.data.totalAmount : initialBaseline.totalAmount
+  );
 
   const [otaReference, setOtaReference] = useState<string>(
-    initialBooking?.ota_reference || preselectedOtaRef || ''
+    restoredDraft ? restoredDraft.data.otaReference : initialBaseline.otaReference
   );
   const [dueDate, setDueDate] = useState<string>(
-    initialBooking && isOtaSource(initialBooking.source_code)
-      ? initialBooking.check_in
-      : initialBooking?.due_date ||
-          (preselectedSource && isOtaSource(preselectedSource)
-            ? preselectedFrom || todayISO()
-            : '')
+    restoredDraft ? restoredDraft.data.dueDate : initialBaseline.dueDate
   );
-  const [notes, setNotes] = useState<string>(initialBooking?.notes || '');
+  const [notes, setNotes] = useState<string>(
+    restoredDraft ? restoredDraft.data.notes : initialBaseline.notes
+  );
 
   // First payment (mandatory explicit yes/no choice on new bookings so staff never forget to enter payment/amount)
-  const [paymentDecision, setPaymentDecision] = useState<FirstPaymentDecision>(null);
+  const [paymentDecision, setPaymentDecision] = useState<FirstPaymentDecision>(
+    restoredDraft ? restoredDraft.data.paymentDecision : null
+  );
   const hasFirstPayment = !isEdit && paymentDecision === 'yes';
-  const [firstPaymentMode, setFirstPaymentMode] = useState<'full' | 'partial'>('full');
+  const [firstPaymentMode, setFirstPaymentMode] = useState<'full' | 'partial'>(
+    restoredDraft ? restoredDraft.data.firstPaymentMode : 'full'
+  );
   const [paymentAmount, setPaymentAmount] = useState<number>(
-    initialBooking ? Number(initialBooking.total_amount) : 0
+    restoredDraft
+      ? restoredDraft.data.paymentAmount
+      : initialBooking
+      ? Number(initialBooking.total_amount)
+      : 0
   );
   const [paymentMethod, setPaymentMethod] = useState<'' | PaymentMethodCode>(
-    isOtaSource(initialBooking?.source_code || preselectedSource) ? 'app' : ''
+    restoredDraft ? restoredDraft.data.paymentMethod : initialBaseline.paymentMethod
   );
-  const [paymentPaidOn, setPaymentPaidOn] = useState<string>('');
+  const [paymentPaidOn, setPaymentPaidOn] = useState<string>(
+    restoredDraft ? restoredDraft.data.paymentPaidOn : initialBaseline.paymentPaidOn
+  );
   const [paymentRef, setPaymentRef] = useState<string>(
-    initialBooking?.ota_reference || preselectedOtaRef || ''
+    restoredDraft ? restoredDraft.data.paymentRef : initialBaseline.paymentRef
   );
   const [lowTotalConfirmOpen, setLowTotalConfirmOpen] = useState(false);
 
@@ -301,6 +388,157 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         setPaymentAmount(sysTotal);
       }
     }
+  };
+
+  // Resolve extra unit objects after draft restore once allUnits finishes loading
+  useEffect(() => {
+    if (allUnits.length === 0) return;
+    if (!extraUnits.some((s) => s.unitId !== null && s.unit === null)) return;
+    setExtraUnits((prev) =>
+      prev.map((slot) =>
+        slot.unitId !== null && slot.unit === null
+          ? { ...slot, unit: allUnits.find((u) => u.id === slot.unitId) || null }
+          : slot
+      )
+    );
+  }, [allUnits, extraUnits]);
+
+  // Dirty-state detection & reporting
+  const isDirty =
+    draftRestored ||
+    isBookingFormDirty({
+      isEdit,
+      baseline: initialBaseline,
+      current: {
+        guestId,
+        unitId,
+        checkIn,
+        checkOut,
+        adults,
+        children,
+        sourceCode,
+        otaReference,
+        dueDate,
+        notes,
+        totalAmount,
+        pricePerNight,
+        commissionableInput,
+        firstPaymentMode,
+        paymentMethod,
+        paymentPaidOn,
+        paymentRef,
+        isManualPrice,
+        extraUnitCount: extraUnits.length,
+        paymentDecision,
+        paymentAmount,
+        inlineGuestDirty,
+      },
+    });
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  // Debounced draft persistence for NewBookingPage
+  useEffect(() => {
+    if (!enableDraftPersistence || isEdit || !draftScopeKey || isSubmitting) return;
+    if (!isDirty) {
+      if (!draftRestored) {
+        clearNewBookingDraft(draftScopeKey);
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveNewBookingDraft(draftScopeKey, {
+        guestId,
+        guestName,
+        checkIn,
+        checkOut,
+        adults,
+        children,
+        unitId,
+        extraUnitIds: extraUnits.map((s) => s.unitId),
+        isManualPrice,
+        priceMode,
+        pricePerNight,
+        commissionableInput,
+        totalAmount,
+        sourceCode,
+        otaReference,
+        dueDate,
+        notes,
+        paymentDecision,
+        firstPaymentMode,
+        paymentAmount,
+        paymentMethod,
+        paymentPaidOn,
+        paymentRef,
+      });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    enableDraftPersistence,
+    isEdit,
+    draftScopeKey,
+    isSubmitting,
+    isDirty,
+    draftRestored,
+    guestId,
+    guestName,
+    checkIn,
+    checkOut,
+    adults,
+    children,
+    unitId,
+    extraUnits,
+    isManualPrice,
+    priceMode,
+    pricePerNight,
+    commissionableInput,
+    totalAmount,
+    sourceCode,
+    otaReference,
+    dueDate,
+    notes,
+    paymentDecision,
+    firstPaymentMode,
+    paymentAmount,
+    paymentMethod,
+    paymentPaidOn,
+    paymentRef,
+  ]);
+
+  const handleDiscardDraft = () => {
+    clearNewBookingDraft(draftScopeKey);
+    setDraftRestored(false);
+    setGuestId(initialBaseline.guestId);
+    setGuestName(null);
+    setCheckIn(initialBaseline.checkIn);
+    setCheckOut(initialBaseline.checkOut);
+    setAdults(initialBaseline.adults);
+    setChildren(initialBaseline.children);
+    setUnitId(initialBaseline.unitId);
+    setPrimaryUnit(null);
+    setExtraUnits([]);
+    setIsManualPrice(false);
+    setPriceMode('total');
+    setPricePerNight(initialBaseline.pricePerNight);
+    setCommissionableInput(initialBaseline.commissionableInput);
+    setTotalAmount(initialBaseline.totalAmount);
+    setSourceCode(initialBaseline.sourceCode);
+    setOtaReference(initialBaseline.otaReference);
+    setDueDate(initialBaseline.dueDate);
+    setNotes(initialBaseline.notes);
+    setPaymentDecision(null);
+    setFirstPaymentMode('full');
+    setPaymentAmount(0);
+    setPaymentMethod(initialBaseline.paymentMethod);
+    setPaymentPaidOn(initialBaseline.paymentPaidOn);
+    setPaymentRef(initialBaseline.paymentRef);
+    setInlineGuestDirty(false);
+    setErrors({});
+    onDirtyChange?.(false);
+    showToast('info', t('unsaved.draftClearedToast'));
   };
 
   // Resolve preselected unit (e.g. from Calendar cell click) and apply its system default_rate (or 0)
@@ -474,6 +712,8 @@ export const BookingForm: React.FC<BookingFormProps> = ({
           updates: updatePayload,
         });
         showToast('success', t('booking.bookingSaved'));
+        onDirtyChange?.(false);
+        allowNextNavigation();
         onSuccess(updated.id);
       } else {
         const selectedUnitIds: number[] = [
@@ -570,6 +810,10 @@ export const BookingForm: React.FC<BookingFormProps> = ({
         if (anyPaymentError) {
           showToast('error', t(friendlyError(anyPaymentError)));
         }
+        clearNewBookingDraft(draftScopeKey);
+        setDraftRestored(false);
+        onDirtyChange?.(false);
+        allowNextNavigation();
         onSuccess(createdBookings[0].id);
       }
     } catch (err: unknown) {
@@ -743,6 +987,32 @@ export const BookingForm: React.FC<BookingFormProps> = ({
 
   return (
     <form ref={formRef} onSubmit={handleSubmit} className="space-y-6 text-start" noValidate>
+      {/* Restored Draft Banner (NewBookingPage only) */}
+      {draftRestored && !isEdit && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="text-lg shrink-0">💾</span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-amber-950">
+                {t('unsaved.draftRestoredTitle')}
+              </div>
+              <p className="text-xs text-amber-900/90 mt-0.5 leading-relaxed">
+                {t('unsaved.draftRestoredDesc')}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleDiscardDraft}
+            className="shrink-0 border-amber-400 text-amber-950 hover:bg-amber-100 font-bold text-xs"
+          >
+            {t('unsaved.discardDraftBtn')}
+          </Button>
+        </div>
+      )}
+
       {/* 1. Guest Section */}
       <Card>
         <h3 className="text-base font-bold text-navy mb-4">
@@ -755,6 +1025,7 @@ export const BookingForm: React.FC<BookingFormProps> = ({
             setGuestName(g ? g.full_name : null);
             setErrors((prev) => ({ ...prev, guestId: '' }));
           }}
+          onInlineDirtyChange={setInlineGuestDirty}
           error={errors.guestId}
         />
         {isEdit && !guestId && (
@@ -1688,15 +1959,25 @@ export const BookingForm: React.FC<BookingFormProps> = ({
       )}
 
       {/* Submit Buttons */}
-      <div className="flex items-center justify-end gap-3">
-        {onCancel && (
-          <Button type="button" variant="ghost" onClick={onCancel}>
-            {t('common.cancel')}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          {isDirty && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              {t('unsaved.badge')}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-3">
+          {onCancel && (
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              {t('common.cancel')}
+            </Button>
+          )}
+          <Button type="submit" variant="primary" disabled={isSubmitting}>
+            {isSubmitting ? t('common.loading') : isEdit ? t('booking.editTitle') : t('booking.createTitle')}
           </Button>
-        )}
-        <Button type="submit" variant="primary" disabled={isSubmitting}>
-          {isSubmitting ? t('common.loading') : isEdit ? t('booking.editTitle') : t('booking.createTitle')}
-        </Button>
+        </div>
       </div>
 
       {/* Suspicious Low Total Confirmation Dialog (< Rp 50,000) */}

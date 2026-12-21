@@ -25,6 +25,7 @@ import { Modal } from '../components/ui/Modal';
 import { GuestForm } from '../components/guest/GuestForm';
 import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { useToast } from '../components/ui/Toast';
+import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
 import { friendlyError } from '../lib/errors';
 
 export const GuestsPage: React.FC = () => {
@@ -32,11 +33,13 @@ export const GuestsPage: React.FC = () => {
   const { t, lang } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
   const isManager = role === 'manager';
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isCreateGuestDirty, setIsCreateGuestDirty] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
   const [isScanningDuplicates, setIsScanningDuplicates] = useState(false);
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGuestGroup<GuestListItem>[]>([]);
@@ -103,7 +106,9 @@ export const GuestsPage: React.FC = () => {
         full_name: data.full_name || '',
       });
       showToast('success', t('guest.guestSaved'));
+      setIsCreateGuestDirty(false);
       setIsCreateModalOpen(false);
+      allowNextNavigation();
       navigate(`/guests/${created.id}`);
     } catch (err) {
       showToast('error', t(friendlyError(err)));
@@ -362,18 +367,33 @@ export const GuestsPage: React.FC = () => {
       {/* Create Guest Modal */}
       <Modal
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => {
+          setIsCreateGuestDirty(false);
+          setIsCreateModalOpen(false);
+        }}
         title={t('guest.newGuest')}
+        hasUnsavedChanges={isCreateGuestDirty}
       >
         <GuestForm
           onSubmit={handleCreateSubmit}
+          onDirtyChange={setIsCreateGuestDirty}
           onSelectExistingGuest={(existing) => {
+            setIsCreateGuestDirty(false);
             setIsCreateModalOpen(false);
+            allowNextNavigation();
             navigate(`/guests/${existing.id}`);
           }}
           existingGuestAction="open"
           loading={createGuestMutation.isPending}
-          onCancel={() => setIsCreateModalOpen(false)}
+          onCancel={() =>
+            confirmIfDirty(
+              () => {
+                setIsCreateGuestDirty(false);
+                setIsCreateModalOpen(false);
+              },
+              { isDirtyOverride: isCreateGuestDirty }
+            )
+          }
         />
       </Modal>
 

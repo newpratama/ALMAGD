@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { NationalitySelect } from './NationalitySelect';
 import { findNationalityOption } from '../../lib/nationalities';
 import { focusFirstInvalidField, formatMissingFieldsMessage } from '../../lib/validation';
+import { isSnapshotDirty } from '../../lib/unsavedChanges';
 import { useToast } from '../ui/Toast';
 
 export interface GuestFormProps {
@@ -27,6 +28,8 @@ export interface GuestFormProps {
   onCancel?: () => void;
   /** Set true when rendered inside another <form> (e.g. BookingForm) to avoid nested <form> elements. */
   embedded?: boolean;
+  /** Notifies parent whenever form dirty state changes. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const GuestForm: React.FC<GuestFormProps> = ({
@@ -37,6 +40,7 @@ export const GuestForm: React.FC<GuestFormProps> = ({
   loading = false,
   onCancel,
   embedded = false,
+  onDirtyChange,
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
@@ -55,6 +59,70 @@ export const GuestForm: React.FC<GuestFormProps> = ({
   const [notes, setNotes] = useState(initialData?.notes || '');
   const [isVip, setIsVip] = useState(initialData?.tags?.includes('vip') || false);
   const [isBlacklist, setIsBlacklist] = useState(initialData?.tags?.includes('blacklist') || false);
+
+  const buildSnapshot = (data?: {
+    fullName: string;
+    phone: string;
+    email: string;
+    nationality: string;
+    idType: string;
+    idNumber: string;
+    notes: string;
+    isVip: boolean;
+    isBlacklist: boolean;
+  }) => {
+    if (data) return data;
+    const matchedNat = findNationalityOption(initialData?.nationality);
+    return {
+      fullName: initialData?.full_name || '',
+      phone: initialData?.phone || '',
+      email: initialData?.email || '',
+      nationality: matchedNat ? matchedNat.value : initialData?.nationality || '',
+      idType: initialData?.id_type || 'ktp',
+      idNumber: initialData?.id_number || '',
+      notes: initialData?.notes || '',
+      isVip: initialData?.tags?.includes('vip') || false,
+      isBlacklist: initialData?.tags?.includes('blacklist') || false,
+    };
+  };
+
+  const [baselineSnapshot, setBaselineSnapshot] = useState(() => buildSnapshot());
+  const prevInitialIdRef = useRef<string | undefined>(initialData?.id);
+
+  useEffect(() => {
+    if (prevInitialIdRef.current !== initialData?.id) {
+      prevInitialIdRef.current = initialData?.id;
+      const next = buildSnapshot();
+      setFullName(next.fullName);
+      setPhone(next.phone);
+      setEmail(next.email);
+      setNationality(next.nationality);
+      setIdType(next.idType);
+      setIdNumber(next.idNumber);
+      setNotes(next.notes);
+      setIsVip(next.isVip);
+      setIsBlacklist(next.isBlacklist);
+      setBaselineSnapshot(next);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialData?.id]);
+
+  const currentSnapshot = {
+    fullName,
+    phone,
+    email,
+    nationality,
+    idType,
+    idNumber,
+    notes,
+    isVip,
+    isBlacklist,
+  };
+  const isDirty = isSnapshotDirty(baselineSnapshot, currentSnapshot);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
 
   const [nameError, setNameError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -133,6 +201,18 @@ export const GuestForm: React.FC<GuestFormProps> = ({
     setIsSubmitting(true);
     try {
       await onSubmit(buildPayload());
+      setBaselineSnapshot({
+        fullName,
+        phone,
+        email,
+        nationality,
+        idType,
+        idNumber,
+        notes,
+        isVip,
+        isBlacklist,
+      });
+      onDirtyChange?.(false);
     } finally {
       setIsSubmitting(false);
     }

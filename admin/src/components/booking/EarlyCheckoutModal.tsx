@@ -12,6 +12,7 @@ import { createPayment } from '../../api/payments';
 import { setUnitHousekeepingStatus } from '../../lib/housekeeping';
 import { friendlyError } from '../../lib/errors';
 import { useToast } from '../ui/Toast';
+import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 import { isOtaSource, resolveEnforcedPaymentDate } from '../../lib/bookingHelpers';
 
 export interface EarlyCheckoutModalProps {
@@ -29,6 +30,7 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
 }) => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
 
   const today = todayISO();
   const checkIn = booking.check_in || today;
@@ -167,15 +169,29 @@ export const EarlyCheckoutModal: React.FC<EarlyCheckoutModalProps> = ({
     }
   };
 
+  const isDirty =
+    actualCheckOut !== today ||
+    policy !== 'prorated' ||
+    refundMethod !== '' ||
+    !recordRefundNow ||
+    customTotal !== originalTotal;
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={t('scenarios.earlyCheckoutModalTitle')}
       maxWidth="md"
+      hasUnsavedChanges={isDirty && !isSubmitting}
       footer={
         <div className="flex items-center justify-end gap-2 w-full">
-          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              confirmIfDirty(onClose, { isDirtyOverride: isDirty && !isSubmitting })
+            }
+            disabled={isSubmitting}
+          >
             {t('common.cancel')}
           </Button>
           <Button

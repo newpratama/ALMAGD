@@ -37,12 +37,14 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { useToast } from '../components/ui/Toast';
+import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
 
 type TabType = 'units' | 'sources' | 'blocks' | 'staff';
 
 export const SettingsPage: React.FC = () => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const { confirmIfDirty } = useOptionalUnsavedChanges();
 
   const [activeTab, setActiveTab] = useState<TabType>('units');
 
@@ -70,6 +72,11 @@ export const SettingsPage: React.FC = () => {
   const [blockStart, setBlockStart] = useState<string>(todayISO());
   const [blockEnd, setBlockEnd] = useState<string>(addDaysISO(todayISO(), 2));
   const [blockReason, setBlockReason] = useState<string>('');
+  const [initialBlockDefaults, setInitialBlockDefaults] = useState({
+    unitId: 0,
+    start: todayISO(),
+    end: addDaysISO(todayISO(), 2),
+  });
   const [blockErrors, setBlockErrors] = useState<{
     unit?: string;
     start?: string;
@@ -515,9 +522,17 @@ export const SettingsPage: React.FC = () => {
               variant="primary"
               size="sm"
               onClick={() => {
-                setBlockUnitId(units.length > 0 ? units[0].id : 0);
-                setBlockStart(todayISO());
-                setBlockEnd(addDaysISO(todayISO(), 2));
+                const defaultUnitId = units.length > 0 ? units[0].id : 0;
+                const defaultStart = todayISO();
+                const defaultEnd = addDaysISO(todayISO(), 2);
+                setBlockUnitId(defaultUnitId);
+                setBlockStart(defaultStart);
+                setBlockEnd(defaultEnd);
+                setInitialBlockDefaults({
+                  unitId: defaultUnitId,
+                  start: defaultStart,
+                  end: defaultEnd,
+                });
                 setBlockReason('');
                 setBlockErrors({});
                 setIsAddBlockOpen(true);
@@ -657,6 +672,9 @@ export const SettingsPage: React.FC = () => {
         isOpen={Boolean(editingUnit)}
         onClose={() => setEditingUnit(null)}
         title={`${t('common.edit')} ${editingUnit?.name || ''}`}
+        hasUnsavedChanges={
+          Boolean(editingUnit) && unitRateInput !== Number(editingUnit?.default_rate || 0)
+        }
       >
         <div className="space-y-4">
           <Field label={t('settings.defaultRate')} required error={unitRateError || undefined}>
@@ -670,7 +688,16 @@ export const SettingsPage: React.FC = () => {
             />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setEditingUnit(null)}>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                confirmIfDirty(() => setEditingUnit(null), {
+                  isDirtyOverride:
+                    Boolean(editingUnit) &&
+                    unitRateInput !== Number(editingUnit?.default_rate || 0),
+                })
+              }
+            >
               {t('common.cancel')}
             </Button>
             <Button variant="primary" onClick={handleSaveUnitRate}>
@@ -685,6 +712,11 @@ export const SettingsPage: React.FC = () => {
         isOpen={Boolean(editingSource)}
         onClose={() => setEditingSource(null)}
         title={`${t('common.edit')} ${editingSource?.code || ''}`}
+        hasUnsavedChanges={
+          Boolean(editingSource) &&
+          (sourceLabelInput !== editingSource?.label ||
+            sourceColorInput !== editingSource?.color)
+        }
       >
         <div className="space-y-4">
           <Field label={t('settings.sourceLabelField')} required error={sourceErrors.label}>
@@ -722,7 +754,17 @@ export const SettingsPage: React.FC = () => {
             </div>
           </Field>
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setEditingSource(null)}>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                confirmIfDirty(() => setEditingSource(null), {
+                  isDirtyOverride:
+                    Boolean(editingSource) &&
+                    (sourceLabelInput !== editingSource?.label ||
+                      sourceColorInput !== editingSource?.color),
+                })
+              }
+            >
               {t('common.cancel')}
             </Button>
             <Button variant="primary" onClick={handleSaveSource}>
@@ -737,6 +779,13 @@ export const SettingsPage: React.FC = () => {
         isOpen={isAddBlockOpen}
         onClose={() => setIsAddBlockOpen(false)}
         title={t('settings.addBlock')}
+        hasUnsavedChanges={
+          isAddBlockOpen &&
+          (blockReason.trim() !== '' ||
+            blockStart !== initialBlockDefaults.start ||
+            blockEnd !== initialBlockDefaults.end ||
+            blockUnitId !== initialBlockDefaults.unitId)
+        }
       >
         <form onSubmit={handleCreateBlock} className="space-y-4" noValidate>
           <Field label={t('settings.blockUnit')} required error={blockErrors.unit}>
@@ -796,7 +845,19 @@ export const SettingsPage: React.FC = () => {
           </Field>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" type="button" onClick={() => setIsAddBlockOpen(false)}>
+            <Button
+              variant="ghost"
+              type="button"
+              onClick={() =>
+                confirmIfDirty(() => setIsAddBlockOpen(false), {
+                  isDirtyOverride:
+                    blockReason.trim() !== '' ||
+                    blockStart !== initialBlockDefaults.start ||
+                    blockEnd !== initialBlockDefaults.end ||
+                    blockUnitId !== initialBlockDefaults.unitId,
+                })
+              }
+            >
               {t('common.cancel')}
             </Button>
             <Button variant="primary" type="submit">
@@ -820,6 +881,10 @@ export const SettingsPage: React.FC = () => {
         isOpen={isAddStaffOpen}
         onClose={() => setIsAddStaffOpen(false)}
         title={t('settings.addStaff')}
+        hasUnsavedChanges={
+          isAddStaffOpen &&
+          (staffUuid.trim() !== '' || staffName.trim() !== '' || staffRole !== 'reception')
+        }
       >
         <form onSubmit={handleCreateStaff} className="space-y-4" noValidate>
           <Field label={t('settings.staffUuid')} required error={staffErrors.uuid}>
@@ -859,7 +924,18 @@ export const SettingsPage: React.FC = () => {
           </Field>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" type="button" onClick={() => setIsAddStaffOpen(false)}>
+            <Button
+              variant="ghost"
+              type="button"
+              onClick={() =>
+                confirmIfDirty(() => setIsAddStaffOpen(false), {
+                  isDirtyOverride:
+                    staffUuid.trim() !== '' ||
+                    staffName.trim() !== '' ||
+                    staffRole !== 'reception',
+                })
+              }
+            >
               {t('common.cancel')}
             </Button>
             <Button variant="primary" type="submit">
