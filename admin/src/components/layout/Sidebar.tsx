@@ -9,6 +9,7 @@ import {
   Building2,
   Settings,
   Fingerprint,
+  Archive,
   ExternalLink,
   ShieldCheck,
   Radio,
@@ -38,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { to: '/calendar', label: t('nav.calendar'), icon: CalendarDays },
     { to: '/bookings', label: t('nav.bookings'), icon: ClipboardList },
     { to: '/guests', label: t('nav.guests'), icon: Users },
+    { to: '/closing', label: t('nav.closing'), icon: Archive },
   ];
 
   const managementNav = [

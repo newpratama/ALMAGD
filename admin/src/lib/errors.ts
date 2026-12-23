@@ -24,6 +24,10 @@ export function friendlyError(e: unknown): string {
 
   const combined = `${message} ${details}`.toLowerCase();
 
+  if (combined.includes('daily_close_locked')) {
+    return 'errors.dailyCloseLocked';
+  }
+
   if (code === '23P01' || combined.includes('23p01') || combined.includes('exclusion_violation')) {
     return 'errors.unitNotAvailable';
   }

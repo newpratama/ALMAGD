@@ -4,7 +4,7 @@
  * bookings, units, and payments 100% in sync without manual page reloads.
  */
 
-export type SyncDomain = 'bookings' | 'payments' | 'guests' | 'units' | 'calendar' | 'today' | 'blocks' | 'all';
+export type SyncDomain = 'bookings' | 'payments' | 'guests' | 'units' | 'calendar' | 'today' | 'blocks' | 'closing' | 'all';
 
 interface SyncMessage {
   type: 'ALMAGD_DATA_CHANGED';

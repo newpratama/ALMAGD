@@ -9,6 +9,7 @@ import {
   Building2,
   Settings,
   Fingerprint,
+  Archive,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -24,6 +25,7 @@ export const BottomNav: React.FC = () => {
     { to: '/calendar', label: t('nav.calendar'), icon: CalendarDays },
     { to: '/bookings', label: t('nav.bookings'), icon: ClipboardList },
     { to: '/guests', label: t('nav.guests'), icon: Users },
+    { to: '/closing', label: t('nav.closing'), icon: Archive },
     ...(isManager
       ? [
           { to: '/attendance', label: t('nav.attendance'), icon: Fingerprint },

@@ -664,6 +664,14 @@ export const TodayPage: React.FC = () => {
           >
             🖨️ {t('report.printPdf')}
           </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => navigate(`/closing?date=${selectedDate}`)}
+            className="text-xs font-semibold"
+          >
+            🔒 {t('closing.openDailyCloseBtn')}
+          </Button>
         </div>
       </div>
 

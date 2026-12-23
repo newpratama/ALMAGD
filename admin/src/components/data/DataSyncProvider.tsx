@@ -55,6 +55,13 @@ function invalidateDomainQueries(queryClient: QueryClient, domain: SyncDomain) {
     return;
   }
 
+  if (domain === 'closing') {
+    void queryClient.invalidateQueries({ queryKey: ['daily-close'] });
+    void queryClient.invalidateQueries({ queryKey: ['daily-closes'] });
+    void queryClient.invalidateQueries({ queryKey: ['archive-files'] });
+    return;
+  }
+
   void queryClient.invalidateQueries({ queryKey: [domain] });
 }
 

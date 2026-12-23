@@ -55,6 +55,9 @@ const SettingsPage = lazy(() =>
 const AttendancePage = lazy(() =>
   import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage }))
 );
+const DailyClosePage = lazy(() =>
+  import('./pages/DailyClosePage').then((m) => ({ default: m.DailyClosePage }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -94,6 +97,7 @@ const router = createBrowserRouter(
         <Route path="/bookings/:id" element={<BookingDetailPage />} />
         <Route path="/guests" element={<GuestsPage />} />
         <Route path="/guests/:id" element={<GuestDetailPage />} />
+        <Route path="/closing" element={<DailyClosePage />} />
         <Route
           path="/attendance"
           element={
