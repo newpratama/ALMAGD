@@ -75,6 +75,8 @@ export const BookingDetailPage: React.FC = () => {
   const queryClient = useQueryClient();
 
   const isManager = role === 'manager';
+  const canOperate = role === 'manager' || role === 'reception';
+  const canViewAudit = role === 'manager' || role === 'accountant';
   const [searchParams] = useSearchParams();
 
   // Modals & Dialogs state
@@ -369,10 +371,12 @@ export const BookingDetailPage: React.FC = () => {
             >
               🖨️ {t('booking.printReceipt')}
             </Button>
+          {canOperate && (
             <Button variant="secondary" size="sm" onClick={() => setIsEditModalOpen(true)}>
               ✏️ {t('common.edit')}
             </Button>
-          {booking.status === 'confirmed' && (
+          )}
+          {canOperate && booking.status === 'confirmed' && (
             <>
               <Button
                 variant="primary"
@@ -395,7 +399,7 @@ export const BookingDetailPage: React.FC = () => {
           )}
 
           {/* Scenarios: Room Transfer & Extend Stay */}
-          {(booking.status === 'confirmed' || booking.status === 'checked_in') && (
+          {canOperate && (booking.status === 'confirmed' || booking.status === 'checked_in') && (
             <>
               <Button
                 variant="secondary"
@@ -415,7 +419,7 @@ export const BookingDetailPage: React.FC = () => {
           )}
 
           {/* Scenario: Early Check-Out */}
-          {booking.status === 'checked_in' && (
+          {canOperate && booking.status === 'checked_in' && (
             <Button
               variant="warning"
               size="sm"
@@ -680,8 +684,8 @@ export const BookingDetailPage: React.FC = () => {
         />
       </Card>
 
-      {/* Manager Collapsible History (Audit Log) */}
-      {isManager && (
+      {/* Manager / Accountant Collapsible History (Audit Log) */}
+      {canViewAudit && (
         <Card className="no-print">
           <button
             type="button"

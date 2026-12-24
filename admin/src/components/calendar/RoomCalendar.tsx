@@ -373,8 +373,8 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
       <div
         ref={scrollContainerRef}
         className={`overflow-x-auto overflow-y-auto ${
-          maxHeightClass || 'max-h-[72vh] max-h-[72dvh] lg:max-h-[calc(100vh-310px)]'
-        } min-h-[360px] lg:min-h-[440px] relative overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]`}
+          maxHeightClass || 'max-h-[calc(100dvh-360px)]'
+        } min-h-[280px] relative overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]`}
       >
         <table
           className="border-collapse text-xs select-none"
@@ -426,16 +426,28 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                     })
                   : '';
 
+                const isDropHeaderHighlight = Boolean(
+                  dragState &&
+                    dragState.proposal.actionType !== 'NONE' &&
+                    date >= dragState.proposal.newCheckIn &&
+                    date < dragState.proposal.newCheckOut
+                );
+                const isDropHeaderConflict = Boolean(dragState?.proposal.conflict);
+
                 return (
                   <th
                     key={date}
                     className={`px-0.5 py-1.5 sm:p-2 text-center border-e border-line transition-colors overflow-hidden ${
-                      isCurrentToday
+                      isDropHeaderHighlight
+                        ? isDropHeaderConflict
+                          ? 'bg-danger/20 text-danger font-black ring-2 ring-inset ring-danger'
+                          : 'bg-emerald-500/20 text-emerald-900 font-black ring-2 ring-inset ring-emerald-500'
+                        : isCurrentToday
                         ? 'bg-gold/25 text-navy font-black ring-2 ring-gold ring-inset'
                         : isWeekend
                         ? 'bg-stone/40 text-ink'
                         : 'text-muted'
-                    } ${showMonth && !isCurrentToday ? 'border-s-2 border-s-navy/30' : ''}`}
+                    } ${showMonth && !isCurrentToday && !isDropHeaderHighlight ? 'border-s-2 border-s-navy/30' : ''}`}
                   >
                     <div className="h-3 text-[9px] leading-3 font-bold text-navy/70 truncate">
                       {monthLabel}
@@ -673,6 +685,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         {matchingItem && isBarStart && (
                           <div
                             onPointerDown={(e) => {
+                              setHoveredData(null);
                               if (pickTarget) return;
                               if (barDraggable && matchingItem.bookings) {
                                 startPointerGesture(e, 'move', matchingItem.bookings, unit);
@@ -691,8 +704,8 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 setIsQuickModalOpen(true);
                               }
                             }}
-                            onMouseEnter={(e) => {
-                              if (!hoverCapable || dragState || pickTarget) return;
+                            onPointerEnter={(e) => {
+                              if (e.pointerType !== 'mouse' || !hoverCapable || dragState || pickTarget) return;
                               setHoveredData({
                                 item: matchingItem,
                                 unitName: unit.name,
@@ -700,14 +713,17 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 y: e.clientY,
                               });
                             }}
-                            onMouseMove={(e) => {
+                            onPointerMove={(e) => {
+                              if (e.pointerType !== 'mouse') return;
                               if (hoveredData && !dragState) {
                                 setHoveredData((prev) =>
                                   prev ? { ...prev, x: e.clientX, y: e.clientY } : null
                                 );
                               }
                             }}
-                            onMouseLeave={() => setHoveredData(null)}
+                            onPointerLeave={(e) => {
+                              if (e.pointerType === 'mouse') setHoveredData(null);
+                            }}
                             style={{
                               backgroundColor: isVillaPattern
                                 ? 'rgba(212, 160, 23, 0.15)'
@@ -784,16 +800,16 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               <div
                                 role="slider"
                                 aria-label={t('calendar.extendHandleTooltip')}
-                                title={t('calendar.extendHandleTooltip')}
                                 onPointerDown={(e) => {
+                                  setHoveredData(null);
                                   if (matchingItem.bookings) {
                                     startPointerGesture(e, 'resize-end', matchingItem.bookings, unit);
                                   }
                                 }}
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute top-0 bottom-0 end-0 w-6 sm:w-4 flex items-center justify-end pe-0.5 cursor-ew-resize touch-none z-20 group/handle"
+                                className="absolute top-0 bottom-0 end-0 w-7 sm:w-6 lg:w-5 flex items-center justify-end pe-0.5 cursor-ew-resize touch-none z-20 group/handle"
                               >
-                                <span className="w-1 h-4 sm:h-5 rounded-full bg-white/75 group-hover/handle:bg-white shadow-xs transition-all group-hover/handle:scale-y-110" />
+                                <span className="w-1 h-4 sm:h-5 rounded-full bg-white/85 group-hover/handle:bg-white group-hover/handle:w-1.5 shadow-xs transition-all group-hover/handle:scale-y-110" />
                               </div>
                             )}
                           </div>
@@ -809,7 +825,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
             <tr>
               <td
                 colSpan={dates.length + 1}
-                className="p-3 bg-stone/20 text-center text-xs text-muted font-medium border-t-2 border-line/80 select-none"
+                className="py-5 pb-10 bg-stone/20 text-center text-xs text-muted font-medium border-t-2 border-line/80 select-none"
               >
                 — {t('calendar.endOfUnits', { count: filteredUnits.length })} —
               </td>
@@ -817,6 +833,41 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
           </tbody>
         </table>
       </div>
+
+      {/* Quick Jump Floating Pill (hidden while dragging) */}
+      {!dragState && (
+        <div className="absolute bottom-3 end-3 z-30 flex items-center gap-1 bg-white/95 backdrop-blur-xs border border-line rounded-full shadow-md p-1">
+          <button
+            type="button"
+            onClick={() =>
+              scrollContainerRef.current?.scrollTo({
+                top: scrollContainerRef.current.scrollHeight,
+                behavior: 'smooth',
+              })
+            }
+            className="px-2.5 py-1 rounded-full text-[11px] font-bold text-navy hover:bg-navy hover:text-white transition-colors flex items-center gap-1"
+            title={t('calendar.jumpToBottom')}
+          >
+            <span>↓</span>
+            <span>{t('calendar.jumpToBottom')}</span>
+          </button>
+          <span className="h-3.5 w-px bg-line" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() =>
+              scrollContainerRef.current?.scrollTo({
+                top: 0,
+                behavior: 'smooth',
+              })
+            }
+            className="px-2.5 py-1 rounded-full text-[11px] font-bold text-muted hover:bg-stone/70 hover:text-navy transition-colors flex items-center gap-1"
+            title={t('calendar.jumpToTop')}
+          >
+            <span>↑</span>
+            <span>{t('calendar.jumpToTop')}</span>
+          </button>
+        </div>
+      )}
 
       {/* Floating Hover Card (Tooltip) */}
       {!dragState && hoveredData && (hoveredData.item.bookings || hoveredData.item.unit_blocks) && (
@@ -966,6 +1017,15 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 <div className="font-mono text-xs text-muted mt-0.5">
                   {selectedBooking.code} • {sourceLabelMap.get(selectedBooking.source_code) || selectedBooking.source_code}
                 </div>
+                {selectedBooking.guests?.phone && (
+                  <a
+                    href={`tel:${selectedBooking.guests.phone}`}
+                    dir="ltr"
+                    className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-navy hover:underline mt-1"
+                  >
+                    📞 {selectedBooking.guests.phone}
+                  </a>
+                )}
               </div>
               <Badge variant={selectedBooking.status === 'checked_in' ? 'success' : 'navy'}>
                 {t(`status.${selectedBooking.status}`)}
@@ -1046,7 +1106,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
             {/* Quick Action Buttons */}
             <div className="pt-3 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 border-t border-line pb-[env(safe-area-inset-bottom)]">
-              <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:[&>button]:flex-none [&>button]:min-h-10">
+              <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:[&>button]:flex-none [&>button]:min-h-11 lg:[&>button]:min-h-9">
                 {selectedBooking.status === 'confirmed' && (
                   <Button
                     variant="primary"
@@ -1104,7 +1164,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 variant="secondary"
                 size="sm"
                 onClick={() => setIsQuickModalOpen(false)}
-                className="min-h-10"
+                className="min-h-11 lg:min-h-9"
               >
                 {t('common.close')}
               </Button>
@@ -1118,52 +1178,74 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
         )}
       </Modal>
 
-      {/* Floating Drag/Resize Ghost Indicator */}
-      {dragState && (
-        <div
-          style={{
-            position: 'fixed',
-            top: Math.max(12, Math.min(dragState.clientY - 58, window.innerHeight - 108)),
-            left: Math.max(12, Math.min(dragState.clientX - 115, window.innerWidth - 252)),
-          }}
-          className={`z-[60] pointer-events-none rounded-xl px-3 py-2 shadow-2xl border-2 text-xs min-w-[220px] max-w-[260px] text-start ${
-            dragState.proposal.conflict
-              ? 'bg-danger text-white border-white/50'
-              : 'bg-navy text-white border-emerald-400'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-black truncate">
-              {dragState.booking.guests?.full_name || dragState.booking.code}
-            </span>
-            <span
-              className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                dragState.proposal.conflict
-                  ? 'bg-white/25 text-white'
-                  : 'bg-emerald-500 text-white'
-              }`}
-            >
-              {dragState.proposal.conflict
-                ? `⚠️ ${t('calendar.dropConflictBadge')}`
-                : `✓ ${t('calendar.dropValidBadge')}`}
-            </span>
-          </div>
-          <div className="text-[11px] font-bold text-gold-light mt-0.5 truncate">
-            {getActionBadgeLabel(dragState.proposal.actionType) || dragState.proposal.targetUnit.name}
-          </div>
-          <div className="text-[10px] opacity-90 truncate mt-0.5">
-            {dragState.proposal.targetUnit.name} •{' '}
-            <span className="font-mono" dir="ltr">
-              {dragState.proposal.newCheckIn} → {dragState.proposal.newCheckOut}
-            </span>
-          </div>
-          {dragState.proposal.conflict && (
-            <div className="text-[10px] font-semibold mt-1 text-white/95 line-clamp-2">
-              {formatConflictText(dragState.proposal.conflict)}
+      {/* Docked Drag/Resize HUD Indicator (fixed bottom-center, never covers the dragged bar or cells) */}
+      {dragState && (() => {
+        const oldNights = nightsBetween(dragState.booking.check_in, dragState.booking.check_out);
+        const newNights = nightsBetween(dragState.proposal.newCheckIn, dragState.proposal.newCheckOut);
+        const nightDelta = newNights - oldNights;
+        const deltaBadgeText =
+          nightDelta > 0
+            ? `+${t('calendar.nightsCountShort', { count: nightDelta })}`
+            : nightDelta < 0
+            ? `−${t('calendar.nightsCountShort', { count: Math.abs(nightDelta) })}`
+            : t('calendar.nightsCountShort', { count: newNights });
+
+        return (
+          <div
+            className={`fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[60] pointer-events-none max-w-[calc(100vw-24px)] rounded-2xl px-3.5 py-2 shadow-2xl border-2 text-xs text-start backdrop-blur-xs ${
+              dragState.proposal.conflict
+                ? 'bg-danger/95 text-white border-white/60'
+                : 'bg-navy/95 text-white border-emerald-400'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                  dragState.proposal.conflict
+                    ? 'bg-white/25 text-white'
+                    : 'bg-emerald-500 text-white'
+                }`}
+              >
+                {dragState.proposal.conflict
+                  ? `⚠️ ${t('calendar.dropConflictBadge')}`
+                  : `✓ ${t('calendar.dropValidBadge')}`}
+              </span>
+              <span className="text-[11px] font-bold text-gold-light shrink-0">
+                {getActionBadgeLabel(dragState.proposal.actionType) || dragState.proposal.targetUnit.name}
+              </span>
+              <span className="text-white/40 hidden sm:inline">•</span>
+              <span className="font-black truncate max-w-[160px]">
+                {dragState.booking.guests?.full_name || dragState.booking.code}
+              </span>
+              <span className="text-white/40">•</span>
+              <span className="font-semibold opacity-95 shrink-0">
+                {dragState.proposal.targetUnit.name}
+              </span>
+              <span className="font-mono opacity-95 shrink-0" dir="ltr">
+                {dragState.proposal.newCheckIn} → {dragState.proposal.newCheckOut}
+              </span>
+              <span
+                className={`text-[10px] font-black font-mono px-2 py-0.5 rounded-full shrink-0 ${
+                  dragState.proposal.conflict
+                    ? 'bg-white/20 text-white'
+                    : nightDelta > 0
+                    ? 'bg-emerald-500/30 text-emerald-200 ring-1 ring-emerald-400/60'
+                    : nightDelta < 0
+                    ? 'bg-amber-400/30 text-amber-100 ring-1 ring-amber-300/60'
+                    : 'bg-white/15 text-white'
+                }`}
+              >
+                {deltaBadgeText}
+              </span>
             </div>
-          )}
-        </div>
-      )}
+            {dragState.proposal.conflict && (
+              <div className="text-[10px] font-semibold mt-1 text-center text-white/95">
+                {formatConflictText(dragState.proposal.conflict)}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Calendar Action Confirmation Modal (Move / Reassign / Modify Dates / Extend) */}
       <CalendarActionConfirmModal

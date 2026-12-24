@@ -10,7 +10,7 @@ export interface RawPaymentForChannel {
 }
 
 export interface ChannelBreakdownBucket {
-  key: string; // 'cash' | 'transfer' | 'app:tiket' | 'app:booking' | 'app:agoda' | 'app:traveloka' | 'app:other' | 'other'
+  key: string; // 'cash' | 'transfer' | 'app:tiket' | 'app:booking' | 'app:agoda' | 'app:traveloka' | 'app:trip' | 'app:other' | 'other'
   category: PaymentChannelCategory;
   appCode?: string;
   collected: number;
@@ -58,6 +58,7 @@ const BUCKET_ORDER: Record<string, number> = {
   'app:tiket': 11,
   'app:agoda': 12,
   'app:traveloka': 13,
+  'app:trip': 14,
   'app:other': 19,
   other: 99,
 };

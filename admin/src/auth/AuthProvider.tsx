@@ -2,8 +2,9 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../lib/database.types';
+import type { StaffRole } from '../lib/staffAuth';
 
-export type StaffRole = 'manager' | 'reception';
+export type { StaffRole };
 export type StaffMember = Database['public']['Tables']['staff']['Row'];
 
 interface AuthContextValue {
@@ -11,6 +12,7 @@ interface AuthContextValue {
   user: User | null;
   staff: StaffMember | null;
   role: StaffRole | null;
+  mustChangePassword: boolean;
   loading: boolean;
   error: string | null;
   signOut: () => Promise<void>;
@@ -125,7 +127,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
   }, []);
 
-  const role: StaffRole | null = staff?.role === 'manager' || staff?.role === 'reception' ? staff.role : null;
+  const role: StaffRole | null =
+    staff?.role === 'manager' || staff?.role === 'reception' || staff?.role === 'accountant'
+      ? staff.role
+      : null;
+  const mustChangePassword = Boolean(staff?.must_change_password);
 
   return (
     <AuthContext.Provider
@@ -134,6 +140,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         staff,
         role,
+        mustChangePassword,
         loading,
         error,
         signOut,

@@ -32,21 +32,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { t, lang } = useI18n();
 
   const isManager = role === 'manager';
+  const isAccountant = role === 'accountant';
+  const canViewReports = isManager || isAccountant;
   const isAr = lang === 'ar';
 
   const operationalNav = [
-    { to: '/', label: t('nav.today'), icon: LayoutDashboard },
-    { to: '/calendar', label: t('nav.calendar'), icon: CalendarDays },
+    ...(!isAccountant ? [{ to: '/', label: t('nav.today'), icon: LayoutDashboard }] : []),
+    ...(!isAccountant ? [{ to: '/calendar', label: t('nav.calendar'), icon: CalendarDays }] : []),
     { to: '/bookings', label: t('nav.bookings'), icon: ClipboardList },
     { to: '/guests', label: t('nav.guests'), icon: Users },
     { to: '/closing', label: t('nav.closing'), icon: Archive },
   ];
 
   const managementNav = [
-    { to: '/attendance', label: t('nav.attendance'), icon: Fingerprint },
-    { to: '/reports', label: t('nav.reports'), icon: BarChart3 },
-    { to: '/reports/units', label: t('nav.unitRevenue'), icon: Building2 },
-    { to: '/settings', label: t('nav.settings'), icon: Settings },
+    ...(isManager ? [{ to: '/attendance', label: t('nav.attendance'), icon: Fingerprint }] : []),
+    ...(canViewReports ? [{ to: '/reports', label: t('nav.reports'), icon: BarChart3 }] : []),
+    ...(canViewReports ? [{ to: '/reports/units', label: t('nav.unitRevenue'), icon: Building2 }] : []),
+    ...(isManager ? [{ to: '/settings', label: t('nav.settings'), icon: Settings }] : []),
   ];
 
   return (
@@ -262,8 +264,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
-        {/* Section 2: Management (Manager Role) */}
-        {isManager && (
+        {/* Section 2: Management (Manager / Accountant) */}
+        {managementNav.length > 0 && (
           <div>
             {!isCollapsed ? (
               <div className="px-3 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 text-start flex items-center gap-1.5">

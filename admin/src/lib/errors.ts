@@ -24,6 +24,22 @@ export function friendlyError(e: unknown): string {
 
   const combined = `${message} ${details}`.toLowerCase();
 
+  if (code === 'USERNAME_TAKEN' || combined.includes('username_taken')) {
+    return 'errors.usernameTaken';
+  }
+  if (code === 'WEAK_PASSWORD' || combined.includes('weak_password')) {
+    return 'errors.weakPassword';
+  }
+  if (code === 'CANNOT_DISABLE_SELF' || combined.includes('cannot_disable_self')) {
+    return 'errors.cannotDisableSelf';
+  }
+  if (code === 'CANNOT_DEMOTE_SELF' || combined.includes('cannot_demote_self')) {
+    return 'errors.cannotDemoteSelf';
+  }
+  if (code === 'LAST_MANAGER_REQUIRED' || combined.includes('last_manager_required')) {
+    return 'errors.lastManagerRequired';
+  }
+
   if (combined.includes('daily_close_locked')) {
     return 'errors.dailyCloseLocked';
   }

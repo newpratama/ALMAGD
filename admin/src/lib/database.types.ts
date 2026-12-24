@@ -337,21 +337,30 @@ export type Database = {
           created_at: string
           full_name: string
           id: string
+          last_login_at: string | null
+          must_change_password: boolean
           role: string
+          username: string | null
         }
         Insert: {
           active?: boolean
           created_at?: string
           full_name: string
           id: string
+          last_login_at?: string | null
+          must_change_password?: boolean
           role: string
+          username?: string | null
         }
         Update: {
           active?: boolean
           created_at?: string
           full_name?: string
           id?: string
+          last_login_at?: string | null
+          must_change_password?: boolean
           role?: string
+          username?: string | null
         }
         Relationships: []
       }

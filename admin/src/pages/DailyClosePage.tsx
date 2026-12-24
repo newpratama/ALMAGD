@@ -71,11 +71,15 @@ export const DailyClosePage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isManager = role === 'manager';
+  const isAccountant = role === 'accountant';
+  const canExportPeriod = isManager || isAccountant;
   const isAr = lang === 'ar';
 
   const initialDate = searchParams.get('date') || todayISO();
   const [businessDate, setBusinessDate] = useState<string>(initialDate);
-  const [activeTab, setActiveTab] = useState<'wizard' | 'vault'>('wizard');
+  const [activeTab, setActiveTab] = useState<'wizard' | 'vault'>(
+    role === 'accountant' ? 'vault' : 'wizard'
+  );
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Cashier & notes state
@@ -569,7 +573,8 @@ export const DailyClosePage: React.FC = () => {
     return `${vaultYear}-${String(vaultMonth).padStart(2, '0')}-${d}`;
   });
 
-  const canCloseOrReissue = !existingRecord || (isManager && (existingRecord.needs_rearchive || step === 4));
+  const canCloseOrReissue =
+    !isAccountant && (!existingRecord || (isManager && (existingRecord.needs_rearchive || step === 4)));
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -584,16 +589,18 @@ export const DailyClosePage: React.FC = () => {
         </div>
 
         <div className="inline-flex bg-stone/60 p-1 rounded-xl border border-line text-xs font-bold self-start">
-          <button
-            type="button"
-            onClick={() => setActiveTab('wizard')}
-            className={`px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 ${
-              activeTab === 'wizard' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span>{t('closing.tabWizard')}</span>
-          </button>
+          {!isAccountant && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('wizard')}
+              className={`px-3.5 py-2 rounded-lg transition flex items-center gap-1.5 ${
+                activeTab === 'wizard' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>{t('closing.tabWizard')}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('vault')}
@@ -1309,8 +1316,8 @@ export const DailyClosePage: React.FC = () => {
             </div>
           </Card>
 
-          {/* Manager Period Exports */}
-          {isManager && (
+          {/* Manager & Accountant Period Exports */}
+          {canExportPeriod && (
             <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-navy">{t('closing.periodExportsTitle')}</h3>

@@ -461,8 +461,8 @@ describe('bookingHelpers error-prevention utilities', () => {
       })
     ).toBe('2026-12-07');
 
-    // OTA due_date is strictly forced to check_in across all 4 OTA channels
-    for (const ota of ['booking', 'tiket', 'agoda', 'traveloka']) {
+    // OTA due_date is strictly forced to check_in across all 5 OTA channels
+    for (const ota of ['booking', 'tiket', 'agoda', 'traveloka', 'trip']) {
       expect(
         resolveEnforcedBookingDueDate({
           sourceCode: ota,

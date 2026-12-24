@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n/I18nProvider';
+import { isOperatorRole } from '../lib/staffAuth';
 import {
   useBookings,
   useBookingSources,
@@ -28,9 +30,11 @@ import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { useToast } from '../components/ui/Toast';
 
 export const BookingsPage: React.FC = () => {
+  const { role } = useAuth();
   const { t, lang } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const canOperate = isOperatorRole(role);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -162,14 +166,16 @@ export const BookingsPage: React.FC = () => {
           >
             🖨️ {t('report.printPdf')}
           </Button>
-          <Button variant="primary" onClick={() => navigate('/bookings/new')}>
-            + {t('booking.createTitle')}
-          </Button>
+          {canOperate && (
+            <Button variant="primary" onClick={() => navigate('/bookings/new')}>
+              + {t('booking.createTitle')}
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Expired Fully-Paid Bookings Quick-Close Banner */}
-      {expiredPaidBookings.length > 0 && (
+      {canOperate && expiredPaidBookings.length > 0 && (
         <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 no-print text-start">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-amber-950">
             <span className="text-base shrink-0">⚠️</span>

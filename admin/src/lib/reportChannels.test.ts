@@ -14,14 +14,16 @@ describe('reportChannels', () => {
       { amount: 2_200_000, method: 'app', bookingId: 'b3', sourceCode: 'booking', nights: 2 },
       { amount: 1_800_000, method: 'app', bookingId: 'b4', sourceCode: 'tiket', nights: 1 },
       { amount: 1_000_000, method: 'app', bookingId: 'b5', sourceCode: 'agoda', nights: 1 },
+      { amount: 1_500_000, method: 'app', bookingId: 'b6', sourceCode: 'trip', nights: 2 },
     ]);
 
-    expect(result.total).toBe(10_000_000);
+    expect(result.total).toBe(11_500_000);
     // Backwards-compatible bySource totals preserved
     expect(result.bySource.walk_in).toBe(5_000_000);
     expect(result.bySource.booking).toBe(2_200_000);
     expect(result.bySource.tiket).toBe(1_800_000);
     expect(result.bySource.agoda).toBe(1_000_000);
+    expect(result.bySource.trip).toBe(1_500_000);
 
     // Cash & Transfer split
     const cashBucket = result.buckets.find((b) => b.key === 'cash');
@@ -29,12 +31,14 @@ describe('reportChannels', () => {
     const bookingBucket = result.buckets.find((b) => b.key === 'app:booking');
     const tiketBucket = result.buckets.find((b) => b.key === 'app:tiket');
     const agodaBucket = result.buckets.find((b) => b.key === 'app:agoda');
+    const tripBucket = result.buckets.find((b) => b.key === 'app:trip');
 
     expect(cashBucket).toMatchObject({ collected: 2_000_000, bookings: 1, nights: 2, paymentsCount: 2 });
     expect(transferBucket).toMatchObject({ collected: 3_000_000, bookings: 1, nights: 3, paymentsCount: 1 });
     expect(bookingBucket).toMatchObject({ collected: 2_200_000, bookings: 1, nights: 2, appCode: 'booking' });
     expect(tiketBucket).toMatchObject({ collected: 1_800_000, bookings: 1, nights: 1, appCode: 'tiket' });
     expect(agodaBucket).toMatchObject({ collected: 1_000_000, bookings: 1, nights: 1, appCode: 'agoda' });
+    expect(tripBucket).toMatchObject({ collected: 1_500_000, bookings: 1, nights: 2, appCode: 'trip' });
 
     // Sum of all buckets equals total
     const bucketSum = result.buckets.reduce((s, b) => s + b.collected, 0);

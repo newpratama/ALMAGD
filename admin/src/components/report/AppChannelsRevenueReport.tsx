@@ -6,7 +6,7 @@ import { Card } from '../ui/Card';
 import { Table, Thead, Tbody, Tr, Th, Td } from '../ui/Table';
 
 export interface AppChannelItem {
-  code: string; // e.g. 'cash' | 'transfer' | 'app:tiket' | 'app:booking' | 'app:agoda' | 'app:traveloka' | 'other'
+  code: string; // e.g. 'cash' | 'transfer' | 'app:tiket' | 'app:booking' | 'app:agoda' | 'app:traveloka' | 'app:trip' | 'other'
   category: PaymentChannelCategory;
   appCode?: string;
   label: string;
@@ -37,6 +37,7 @@ const CHANNEL_ICONS: Record<string, string> = {
   booking: '🟣',
   agoda: '🔵',
   traveloka: '🌐',
+  trip: '🔷',
   other: '⚪',
 };
 

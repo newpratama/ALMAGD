@@ -38,11 +38,12 @@ describe('API functions integration with Supabase local', () => {
 
   it('fetchBookingSources returns standard booking sources', async () => {
     const sources = await fetchBookingSources();
-    expect(sources.length).toBe(6);
+    expect(sources.length).toBe(7);
     const codes = sources.map((s) => s.code);
     expect(codes).toContain('walk_in');
     expect(codes).toContain('tiket');
     expect(codes).toContain('booking');
+    expect(codes).toContain('trip');
   });
 
   it('searchGuests returns array without error', async () => {

@@ -1,37 +1,42 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n/I18nProvider';
 import { friendlyError } from '../lib/errors';
 import { formatMissingFieldsMessage } from '../lib/validation';
+import { getDefaultLandingRoute } from '../lib/staffAuth';
 
 export const LoginPage: React.FC = () => {
-  const { session, staff, error: authError, clearError } = useAuth();
+  const { session, staff, role, error: authError, clearError } = useAuth();
   const { t, lang, toggleLang } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
 
-  // If already logged in with active staff profile, redirect
+  // If already logged in with active staff profile, redirect to role landing page
   React.useEffect(() => {
     if (session && staff) {
-      const from = (location.state as { from?: { pathname?: string } })?.from?.pathname || '/';
-      navigate(from, { replace: true });
+      const from = (location.state as { from?: { pathname?: string } })?.from?.pathname;
+      const target = from && from !== '/login' ? from : getDefaultLandingRoute(role);
+      navigate(target, { replace: true });
     }
-  }, [session, staff, navigate, location]);
+  }, [session, staff, role, navigate, location]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationMessage(null);
 
+    const trimmed = identifier.trim();
     const missingFields: string[] = [];
-    if (!email.trim()) missingFields.push(t('auth.email'));
+    if (!trimmed) missingFields.push(t('auth.usernameOrEmail'));
     if (!password) missingFields.push(t('auth.password'));
     if (missingFields.length > 0) {
       setValidationMessage(formatMissingFieldsMessage(missingFields, t));
@@ -45,20 +50,49 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+      // 1. Try secure server-side staff-login Edge Function (supports username OR email)
+      let fnHandled = false;
+      try {
+        const { data: fnData, error: fnErr } = await supabase.functions.invoke('staff-login', {
+          body: { identifier: trimmed, password },
+        });
 
-      if (error) {
-        setLoginError(friendlyError(error) === 'errors.unknown' ? 'auth.loginFailed' : friendlyError(error));
-        setSubmitting(false);
-        return;
+        if (!fnErr && fnData?.session?.access_token && fnData?.session?.refresh_token) {
+          const { error: setErr } = await supabase.auth.setSession({
+            access_token: fnData.session.access_token,
+            refresh_token: fnData.session.refresh_token,
+          });
+          if (setErr) {
+            setLoginError('auth.loginFailed');
+          }
+          fnHandled = true;
+        } else if (fnData?.error === 'INVALID_CREDENTIALS') {
+          setLoginError('auth.loginFailed');
+          fnHandled = true;
+        } else if (fnErr) {
+          const status = (fnErr as { context?: { status?: number } })?.context?.status;
+          if (status === 401 || status === 403) {
+            setLoginError('auth.loginFailed');
+            fnHandled = true;
+          }
+        }
+      } catch {
+        // Edge Function not deployed yet or unreachable — fall back cleanly for email login
       }
 
-      if (data.user) {
-        // AuthProvider onAuthStateChange will fetch staff data and handle redirection
-        // or trigger errors.notStaff if no staff record exists.
+      if (!fnHandled) {
+        if (trimmed.includes('@')) {
+          const { error } = await supabase.auth.signInWithPassword({
+            email: trimmed.toLowerCase(),
+            password,
+          });
+          if (error) {
+            const mapped = friendlyError(error);
+            setLoginError(mapped === 'errors.unknown' ? 'auth.loginFailed' : mapped);
+          }
+        } else {
+          setLoginError('auth.loginEdgeUnavailable');
+        }
       }
     } catch (err) {
       setLoginError(friendlyError(err));
@@ -67,7 +101,8 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const displayedError = validationMessage || (loginError ? t(loginError) : authError ? t(authError) : null);
+  const displayedError =
+    validationMessage || (loginError ? t(loginError) : authError ? t(authError) : null);
 
   return (
     <div className="min-h-screen bg-mist flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative">
@@ -115,21 +150,24 @@ export const LoginPage: React.FC = () => {
 
             <div>
               <label
-                htmlFor="email"
+                htmlFor="identifier"
                 className="block text-sm font-medium text-ink text-start mb-1"
               >
-                {t('auth.email')}
+                {t('auth.usernameOrEmail')}
               </label>
               <input
-                id="email"
-                name="email"
-                type="email"
-                autoComplete="email"
+                id="identifier"
+                name="identifier"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="block w-full rounded-lg border border-line px-3 py-2 text-ink shadow-sm placeholder:text-muted/60 focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy sm:text-sm text-start"
-                placeholder="name@example.com"
+                placeholder={t('auth.usernameOrEmailPlaceholder')}
               />
             </div>
 
@@ -140,16 +178,27 @@ export const LoginPage: React.FC = () => {
               >
                 {t('auth.password')}
               </label>
-              <input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="block w-full rounded-lg border border-line px-3 py-2 text-ink shadow-sm placeholder:text-muted/60 focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy sm:text-sm text-start"
-              />
+              <div className="relative">
+                <input
+                  id="password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="block w-full rounded-lg border border-line px-3 py-2 pe-10 text-ink shadow-sm placeholder:text-muted/60 focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy sm:text-sm text-start"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute inset-y-0 end-0 px-3 flex items-center text-muted hover:text-navy"
+                  aria-label={t('auth.togglePasswordVisibility')}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
             <div>

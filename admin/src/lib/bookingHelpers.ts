@@ -5,7 +5,7 @@ import {
   invertOtaNetPayout,
 } from './money';
 
-export const OTA_SOURCES = ['tiket', 'booking', 'agoda', 'traveloka'] as const;
+export const OTA_SOURCES = ['tiket', 'booking', 'agoda', 'traveloka', 'trip'] as const;
 export const OTA_COMMISSIONABLE_SOURCES = ['booking', 'agoda'] as const;
 
 export type OtaEntryMode = 'commissionable' | 'net';
@@ -76,7 +76,7 @@ export function resolveEnforcedPaymentDate(params: {
 
 /**
  * Resolves the mandatory `due_date` for a booking.
- * For OTA / App bookings (`tiket`, `booking`, `agoda`, `traveloka`), ALWAYS enforces `checkIn`.
+ * For OTA / App bookings (`tiket`, `booking`, `agoda`, `traveloka`, `trip`), ALWAYS enforces `checkIn`.
  * For non-OTA bookings (`walk_in`, `other`), preserves `requestedDueDate`.
  */
 export function resolveEnforcedBookingDueDate(params: {

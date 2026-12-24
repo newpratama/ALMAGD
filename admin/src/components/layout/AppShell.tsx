@@ -1,6 +1,6 @@
 import React, { Suspense, useState } from 'react';
 import { Outlet } from 'react-router-dom';
-import { PanelLeft, PanelLeftClose } from 'lucide-react';
+import { PanelLeft, PanelLeftClose, KeyRound } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
 import { LanguageToggle } from './LanguageToggle';
@@ -10,12 +10,14 @@ import { Badge } from '../ui/Badge';
 import { Spinner } from '../ui/Spinner';
 import { IdlePrefetcher } from '../data/IdlePrefetcher';
 import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
+import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 
 export const AppShell: React.FC = () => {
-  const { staff, role, signOut } = useAuth();
+  const { staff, role, mustChangePassword, signOut } = useAuth();
   const { t, lang } = useI18n();
   const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
   const isAr = lang === 'ar';
+  const [isChangePwOpen, setIsChangePwOpen] = useState(false);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -101,7 +103,7 @@ export const AppShell: React.FC = () => {
                   {staff.full_name}
                 </span>
                 <Badge
-                  variant={role === 'manager' ? 'gold' : 'navy'}
+                  variant={role === 'manager' ? 'gold' : role === 'accountant' ? 'success' : 'navy'}
                   className="text-[10px] sm:text-xs"
                 >
                   {role ? t(`role.${role}`) : ''}
@@ -112,6 +114,16 @@ export const AppShell: React.FC = () => {
             <div className="h-4 w-px bg-line" aria-hidden="true" />
 
             <LanguageToggle />
+
+            <button
+              type="button"
+              onClick={() => setIsChangePwOpen(true)}
+              className="text-xs font-medium text-navy hover:text-navy-light p-1.5 rounded-lg border border-line hover:bg-stone/50 transition flex items-center gap-1"
+              title={t('auth.changePasswordTitle')}
+              aria-label={t('auth.changePasswordTitle')}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+            </button>
 
             <button
               type="button"
@@ -154,6 +166,15 @@ export const AppShell: React.FC = () => {
 
       {/* Mobile Bottom Tab Bar */}
       <BottomNav />
+
+      {/* Mandatory First-Login Change Password Modal */}
+      <ChangePasswordModal isOpen={mustChangePassword} mandatory />
+
+      {/* Voluntary Self-Service Change Password Modal */}
+      <ChangePasswordModal
+        isOpen={!mustChangePassword && isChangePwOpen}
+        onClose={() => setIsChangePwOpen(false)}
+      />
     </div>
   );
 };

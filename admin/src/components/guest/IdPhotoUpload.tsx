@@ -26,7 +26,7 @@ export const IdPhotoUpload: React.FC<IdPhotoUploadProps> = ({
   const { t } = useI18n();
   const { showToast } = useToast();
 
-  const isManager = role === 'manager';
+  const isManager = role === 'manager' || role === 'accountant';
 
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [loadingUrl, setLoadingUrl] = useState(false);

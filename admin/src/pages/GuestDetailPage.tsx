@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthProvider';
 import { useI18n } from '../i18n/I18nProvider';
+import { isOperatorRole } from '../lib/staffAuth';
 import { useGuest, useGuestHistory, useUpdateGuest } from '../api/guests';
 import type { GuestUpdate } from '../api/guests';
 import { formatIDR } from '../lib/money';
@@ -21,8 +23,10 @@ import { friendlyError } from '../lib/errors';
 export const GuestDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { role } = useAuth();
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const canOperate = isOperatorRole(role);
 
   const { data: guest, isLoading: loadingGuest, error: guestError, refetch: refetchGuest } = useGuest(id);
   const { data: history = [], isLoading: loadingHistory } = useGuestHistory(id);
@@ -84,17 +88,19 @@ export const GuestDetailPage: React.FC = () => {
           {isBlacklist && <Badge variant="danger">{t('guest.blacklist')}</Badge>}
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => navigate(`/bookings/new?guest=${guest.id}`)}
-            className="gap-2 shadow-xs"
-          >
-            <span>➕</span>
-            <span>{t('guest.addBookingForGuest')}</span>
-          </Button>
-        </div>
+        {canOperate && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => navigate(`/bookings/new?guest=${guest.id}`)}
+              className="gap-2 shadow-xs"
+            >
+              <span>➕</span>
+              <span>{t('guest.addBookingForGuest')}</span>
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Blacklist Alert Banner */}

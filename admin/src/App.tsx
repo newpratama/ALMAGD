@@ -13,6 +13,7 @@ import { I18nProvider } from './i18n/I18nProvider';
 import { AuthProvider } from './auth/AuthProvider';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequireManager } from './auth/RequireManager';
+import { RequireRole } from './auth/RequireRole';
 import { ToastProvider } from './components/ui/Toast';
 import { UnsavedChangesProvider } from './components/ui/UnsavedChangesProvider';
 import { AppShell } from './components/layout/AppShell';
@@ -109,17 +110,17 @@ const router = createBrowserRouter(
         <Route
           path="/reports"
           element={
-            <RequireManager>
+            <RequireRole allowedRoles={['manager', 'accountant']}>
               <ReportsPage />
-            </RequireManager>
+            </RequireRole>
           }
         />
         <Route
           path="/reports/units"
           element={
-            <RequireManager>
+            <RequireRole allowedRoles={['manager', 'accountant']}>
               <UnitRevenuePage />
-            </RequireManager>
+            </RequireRole>
           }
         />
         <Route

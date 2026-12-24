@@ -51,7 +51,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
     'min-h-10 sm:min-h-0 px-3 sm:px-2.5 py-2 sm:py-1 text-xs font-semibold rounded-lg border border-line bg-white hover:bg-stone/50 text-navy transition shadow-xs active:scale-[0.98]';
 
   return (
-    <div className="bg-white p-3 sm:p-4 rounded-xl border border-line shadow-xs space-y-3 text-start">
+    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-line shadow-xs space-y-2 text-start">
       {/* Top Row: Date Navigation & Day Count Range & Collapse Button */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
@@ -119,7 +119,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
       </div>
 
       {/* Second Row: Filters, Search, and Source Legend */}
-      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 pt-3 border-t border-line/60">
+      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 pt-2 border-t border-line/60">
         {/* Left: Unit Filter Tabs & Search */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
           <div className="flex items-center gap-1 bg-stone/30 p-1 rounded-lg border border-line overflow-x-auto">

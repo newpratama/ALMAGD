@@ -26,6 +26,7 @@ import { GuestForm } from '../components/guest/GuestForm';
 import { PrintReportHeader } from '../components/report/PrintReportHeader';
 import { useToast } from '../components/ui/Toast';
 import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
+import { isOperatorRole } from '../lib/staffAuth';
 import { friendlyError } from '../lib/errors';
 
 export const GuestsPage: React.FC = () => {
@@ -35,6 +36,7 @@ export const GuestsPage: React.FC = () => {
   const { showToast } = useToast();
   const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
   const isManager = role === 'manager';
+  const canOperate = isOperatorRole(role);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -158,9 +160,11 @@ export const GuestsPage: React.FC = () => {
           >
             🖨️ {t('report.printPdf')}
           </Button>
-          <Button variant="primary" onClick={() => setIsCreateModalOpen(true)}>
-            {t('guest.newGuest')}
-          </Button>
+          {canOperate && (
+            <Button variant="primary" onClick={() => setIsCreateModalOpen(true)}>
+              {t('guest.newGuest')}
+            </Button>
+          )}
         </div>
       </div>
 

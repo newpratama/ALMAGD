@@ -19,21 +19,23 @@ export const BottomNav: React.FC = () => {
   const { t } = useI18n();
 
   const isManager = role === 'manager';
+  const isAccountant = role === 'accountant';
+  const canViewReports = isManager || isAccountant;
 
   const navItems = [
-    { to: '/', label: t('nav.today'), icon: LayoutDashboard },
-    { to: '/calendar', label: t('nav.calendar'), icon: CalendarDays },
+    ...(!isAccountant ? [{ to: '/', label: t('nav.today'), icon: LayoutDashboard }] : []),
+    ...(!isAccountant ? [{ to: '/calendar', label: t('nav.calendar'), icon: CalendarDays }] : []),
     { to: '/bookings', label: t('nav.bookings'), icon: ClipboardList },
     { to: '/guests', label: t('nav.guests'), icon: Users },
     { to: '/closing', label: t('nav.closing'), icon: Archive },
-    ...(isManager
+    ...(isManager ? [{ to: '/attendance', label: t('nav.attendance'), icon: Fingerprint }] : []),
+    ...(canViewReports
       ? [
-          { to: '/attendance', label: t('nav.attendance'), icon: Fingerprint },
           { to: '/reports', label: t('nav.reports'), icon: BarChart3 },
           { to: '/reports/units', label: t('nav.unitRevenue'), icon: Building2 },
-          { to: '/settings', label: t('nav.settings'), icon: Settings },
         ]
       : []),
+    ...(isManager ? [{ to: '/settings', label: t('nav.settings'), icon: Settings }] : []),
   ];
 
   return (

@@ -10,19 +10,12 @@ import {
   useDeleteUnitBlock,
 } from '../api/blocks';
 import type { UnitBlock, UnitBlockInsert } from '../api/blocks';
-import {
-  useStaffList,
-  useCreateStaff,
-  useUpdateStaff,
-} from '../api/staff';
-import type { StaffMember, StaffInsert } from '../api/staff';
 import { todayISO, addDaysISO, formatDateHuman } from '../lib/dates';
 import { formatIDR } from '../lib/money';
 import { friendlyError } from '../lib/errors';
 import {
   formatMissingFieldsMessage,
   isValidHexColor,
-  isValidUUID,
 } from '../lib/validation';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -31,11 +24,11 @@ import { MoneyInput } from '../components/ui/MoneyInput';
 import { Select } from '../components/ui/Select';
 import { Field } from '../components/ui/Field';
 import { Table, Thead, Tbody, Tr, Th, Td } from '../components/ui/Table';
-import { Badge } from '../components/ui/Badge';
 import { Spinner } from '../components/ui/Spinner';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { StaffManagementTab } from '../components/settings/StaffManagementTab';
 import { useToast } from '../components/ui/Toast';
 import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvider';
 
@@ -84,16 +77,6 @@ export const SettingsPage: React.FC = () => {
     reason?: string;
   }>({});
   const [deletingBlock, setDeletingBlock] = useState<UnitBlock | null>(null);
-
-  // Staff
-  const { data: staffList = [], isLoading: loadingStaff } = useStaffList();
-  const createStaffMutation = useCreateStaff();
-  const updateStaffMutation = useUpdateStaff();
-  const [isAddStaffOpen, setIsAddStaffOpen] = useState(false);
-  const [staffUuid, setStaffUuid] = useState<string>('');
-  const [staffName, setStaffName] = useState<string>('');
-  const [staffRole, setStaffRole] = useState<'manager' | 'reception'>('reception');
-  const [staffErrors, setStaffErrors] = useState<{ uuid?: string; name?: string }>({});
 
   useEffect(() => {
     setUnitRateError(null);
@@ -252,76 +235,6 @@ export const SettingsPage: React.FC = () => {
       await deleteBlockMutation.mutateAsync(deletingBlock.id);
       showToast('success', t('common.success'));
       setDeletingBlock(null);
-    } catch (err) {
-      showToast('error', t(friendlyError(err)));
-    }
-  };
-
-  const handleCreateStaff = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStaffErrors({});
-
-    const nextErrors: Record<string, string> = {};
-    const missingFields: string[] = [];
-    const extraDetails: string[] = [];
-
-    if (!staffUuid.trim()) {
-      missingFields.push(t('settings.staffUuid'));
-      nextErrors.uuid = t('validation.fieldRequired', { field: t('settings.staffUuid') });
-    } else if (!isValidUUID(staffUuid)) {
-      extraDetails.push(t('validation.invalidUuid'));
-      nextErrors.uuid = t('validation.invalidUuid');
-    }
-
-    if (!staffName.trim()) {
-      missingFields.push(t('settings.staffName'));
-      nextErrors.name = t('validation.fieldRequired', { field: t('settings.staffName') });
-    }
-
-    if (missingFields.length > 0 || extraDetails.length > 0) {
-      setStaffErrors(nextErrors);
-      showToast('error', formatMissingFieldsMessage(missingFields, t, extraDetails));
-      return;
-    }
-
-    try {
-      const payload: StaffInsert = {
-        id: staffUuid.trim(),
-        full_name: staffName.trim(),
-        role: staffRole,
-        active: true,
-      };
-      await createStaffMutation.mutateAsync(payload);
-      showToast('success', t('common.success'));
-      setIsAddStaffOpen(false);
-      setStaffUuid('');
-      setStaffName('');
-      setStaffErrors({});
-    } catch (err) {
-      showToast('error', t(friendlyError(err)));
-    }
-  };
-
-  const handleToggleStaffRole = async (s: StaffMember) => {
-    const nextRole = s.role === 'manager' ? 'reception' : 'manager';
-    try {
-      await updateStaffMutation.mutateAsync({
-        id: s.id,
-        updates: { role: nextRole },
-      });
-      showToast('success', t('common.success'));
-    } catch (err) {
-      showToast('error', t(friendlyError(err)));
-    }
-  };
-
-  const handleToggleStaffActive = async (s: StaffMember) => {
-    try {
-      await updateStaffMutation.mutateAsync({
-        id: s.id,
-        updates: { active: !s.active },
-      });
-      showToast('success', t('common.success'));
     } catch (err) {
       showToast('error', t(friendlyError(err)));
     }
@@ -589,80 +502,7 @@ export const SettingsPage: React.FC = () => {
       {/* -------------------------------------------------- */}
       {/* Tab 4: Staff Management */}
       {/* -------------------------------------------------- */}
-      {activeTab === 'staff' && (
-        <div className="space-y-4">
-          {/* Explanation Alert */}
-          <div className="p-4 rounded-xl bg-mist/60 border border-line text-xs text-ink leading-relaxed">
-            ℹ️ {t('settings.staffExplanation')}
-          </div>
-
-          <Card>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-bold text-navy">
-                {t('settings.tabStaff')} ({staffList.length})
-              </h2>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setIsAddStaffOpen(true)}
-              >
-                + {t('settings.addStaff')}
-              </Button>
-            </div>
-
-            {loadingStaff ? (
-              <div className="py-20 flex justify-center">
-                <Spinner size="lg" />
-              </div>
-            ) : (
-              <Table>
-                <Thead>
-                  <Tr>
-                    <Th>{t('settings.staffName')}</Th>
-                    <Th>{t('settings.staffRole')}</Th>
-                    <Th>{t('settings.active')}</Th>
-                    <Th>{t('common.actions')}</Th>
-                  </Tr>
-                </Thead>
-                <Tbody>
-                  {staffList.map((staff) => (
-                    <Tr key={staff.id}>
-                      <Td className="font-bold text-navy">{staff.full_name}</Td>
-                      <Td>
-                        <Badge variant={staff.role === 'manager' ? 'gold' : 'navy'}>
-                          {t(`role.${staff.role}`)}
-                        </Badge>
-                      </Td>
-                      <Td>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleStaffActive(staff)}
-                          className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                            staff.active
-                              ? 'bg-success/15 text-success'
-                              : 'bg-danger/15 text-danger'
-                          }`}
-                        >
-                          {staff.active ? t('common.yes') : t('common.no')}
-                        </button>
-                      </Td>
-                      <Td>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => handleToggleStaffRole(staff)}
-                        >
-                          {t('settings.changeRole')}
-                        </Button>
-                      </Td>
-                    </Tr>
-                  ))}
-                </Tbody>
-              </Table>
-            )}
-          </Card>
-        </div>
-      )}
+      {activeTab === 'staff' && <StaffManagementTab />}
 
       {/* -------------------------------------------------- */}
       {/* Modals */}
@@ -875,75 +715,6 @@ export const SettingsPage: React.FC = () => {
         title={t('common.delete')}
         message={t('settings.deleteBlockConfirm')}
       />
-
-      {/* Add Staff Modal */}
-      <Modal
-        isOpen={isAddStaffOpen}
-        onClose={() => setIsAddStaffOpen(false)}
-        title={t('settings.addStaff')}
-        hasUnsavedChanges={
-          isAddStaffOpen &&
-          (staffUuid.trim() !== '' || staffName.trim() !== '' || staffRole !== 'reception')
-        }
-      >
-        <form onSubmit={handleCreateStaff} className="space-y-4" noValidate>
-          <Field label={t('settings.staffUuid')} required error={staffErrors.uuid}>
-            <Input
-              type="text"
-              error={Boolean(staffErrors.uuid)}
-              placeholder={t('settings.staffUuidPlaceholder')}
-              value={staffUuid}
-              onChange={(e) => {
-                setStaffUuid(e.target.value);
-                setStaffErrors((prev) => ({ ...prev, uuid: undefined }));
-              }}
-            />
-          </Field>
-
-          <Field label={t('settings.staffName')} required error={staffErrors.name}>
-            <Input
-              type="text"
-              error={Boolean(staffErrors.name)}
-              placeholder={t('settings.staffNamePlaceholder')}
-              value={staffName}
-              onChange={(e) => {
-                setStaffName(e.target.value);
-                setStaffErrors((prev) => ({ ...prev, name: undefined }));
-              }}
-            />
-          </Field>
-
-          <Field label={t('settings.staffRole')} required>
-            <Select
-              value={staffRole}
-              onChange={(e) => setStaffRole(e.target.value as typeof staffRole)}
-            >
-              <option value="reception">{t('role.reception')}</option>
-              <option value="manager">{t('role.manager')}</option>
-            </Select>
-          </Field>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              variant="ghost"
-              type="button"
-              onClick={() =>
-                confirmIfDirty(() => setIsAddStaffOpen(false), {
-                  isDirtyOverride:
-                    staffUuid.trim() !== '' ||
-                    staffName.trim() !== '' ||
-                    staffRole !== 'reception',
-                })
-              }
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button variant="primary" type="submit">
-              {t('common.save')}
-            </Button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 };

@@ -161,7 +161,7 @@ export const CalendarPage: React.FC = () => {
   }, [isFullscreen]);
 
   return (
-    <div className="space-y-3 sm:space-y-4 w-full text-start">
+    <div className="space-y-2.5 sm:space-y-3 w-full text-start">
       {/* Page Header with New Booking Action */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex items-center justify-between sm:justify-start gap-3">
@@ -203,7 +203,7 @@ export const CalendarPage: React.FC = () => {
       {/* Reception Live Status Ribbon (5 KPIs) */}
       {showRibbon && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.availableToday')}</div>
               <div className="text-lg font-black text-success font-mono mt-0.5">
@@ -216,7 +216,7 @@ export const CalendarPage: React.FC = () => {
             <span className="text-xl">🟢</span>
           </div>
 
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.occupiedToday')}</div>
               <div className="text-lg font-black text-navy font-mono mt-0.5">
@@ -229,7 +229,7 @@ export const CalendarPage: React.FC = () => {
             <span className="text-xl">🏠</span>
           </div>
 
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.arrivalsToday')}</div>
               <div className="text-lg font-black text-navy font-mono mt-0.5">
@@ -239,7 +239,7 @@ export const CalendarPage: React.FC = () => {
             <span className="text-xl">🧳</span>
           </div>
 
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.departuresToday')}</div>
               <div className="text-lg font-black text-muted font-mono mt-0.5">
@@ -249,7 +249,7 @@ export const CalendarPage: React.FC = () => {
             <span className="text-xl">🚪</span>
           </div>
 
-          <div className="bg-white p-3 rounded-xl border border-line shadow-xs flex items-center justify-between col-span-2 sm:col-span-1">
+          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between col-span-2 sm:col-span-1">
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.balanceDueAlert')}</div>
               <div className="text-lg font-black text-danger font-mono mt-0.5">
@@ -280,7 +280,7 @@ export const CalendarPage: React.FC = () => {
       />
 
       {/* Interactive drag / touch hint */}
-      <div className="px-3 py-1.5 rounded-lg bg-navy/5 border border-navy/15 text-[11px] font-semibold text-navy flex items-center gap-2">
+      <div className="px-3 py-1 rounded-lg bg-navy/5 border border-navy/15 text-[11px] font-semibold text-navy flex items-center gap-2">
         <span className="shrink-0">✋</span>
         <span className="hidden lg:inline">{t('calendar.dragHintDesktop')}</span>
         <span className="lg:hidden">{t('calendar.dragHintTouch')}</span>
@@ -295,8 +295,8 @@ export const CalendarPage: React.FC = () => {
         collapsedVillas={collapsedVillas}
         maxHeightClass={
           showRibbon
-            ? 'max-h-[68vh] max-h-[68dvh] lg:max-h-[calc(100vh-310px)]'
-            : 'max-h-[78vh] max-h-[78dvh] lg:max-h-[calc(100vh-210px)]'
+            ? 'max-h-[calc(100dvh-385px)] sm:max-h-[calc(100dvh-395px)] lg:max-h-[calc(100dvh-360px)]'
+            : 'max-h-[calc(100dvh-285px)] sm:max-h-[calc(100dvh-295px)] lg:max-h-[calc(100dvh-275px)]'
         }
       />
 
