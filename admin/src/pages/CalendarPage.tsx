@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useI18n } from '../i18n/I18nProvider';
@@ -7,15 +7,22 @@ import { todayISO, addDaysISO } from '../lib/dates';
 import { getDefaultCalendarDays } from '../lib/calendarLayout';
 import { useViewportWidth } from '../lib/useViewportWidth';
 import { useAvailableUnits } from '../api/units';
+import { useBookingSources } from '../api/bookings';
 import { CalendarToolbar, type CalendarUnitFilter } from '../components/calendar/CalendarToolbar';
 import { RoomCalendar } from '../components/calendar/RoomCalendar';
 import { Button } from '../components/ui/Button';
 import { DateInput } from '../components/ui/DateInput';
 
+export type CalendarKpiFilter = 'all' | 'available' | 'occupied' | 'arrivals' | 'departures' | 'unpaid';
+
 export const CalendarPage: React.FC = () => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isRtl = lang === 'ar';
+  const prevArrow = isRtl ? '▶' : '◀';
+  const nextArrow = isRtl ? '◀' : '▶';
   const navigate = useNavigate();
   const viewportWidth = useViewportWidth();
+  const { data: sources = [] } = useBookingSources();
 
   // Start 2 days before today by default so recent stays are visible
   const [startDate, setStartDate] = useState<string>(addDaysISO(todayISO(), -2));
@@ -31,6 +38,8 @@ export const CalendarPage: React.FC = () => {
     () => (typeof window === 'undefined' ? true : window.innerWidth >= 1024)
   );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [kpiFilter, setKpiFilter] = useState<CalendarKpiFilter>('all');
+  const [scrollTodaySignal, setScrollTodaySignal] = useState<number>(0);
 
   // Number of days used in the fullscreen focus view (responsive)
   const fullscreenDays = getDefaultCalendarDays(viewportWidth) === 7 ? 14 : 30;
@@ -44,34 +53,36 @@ export const CalendarPage: React.FC = () => {
   const availableRoomsCount = availableUnits.filter((u) => u.kind === 'room').length;
 
   // 2. Arrivals Today
-  const { data: arrivalsCount = 0 } = useQuery({
+  const { data: arrivalsToday = [] } = useQuery({
     queryKey: ['calendar-arrivals-today', today],
     queryFn: async () => {
-      if (!supabase) return 0;
-      const { count, error } = await supabase
+      if (!supabase) return [];
+      const { data, error } = await supabase
         .from('bookings')
-        .select('*', { count: 'exact', head: true })
+        .select('unit_id')
         .eq('check_in', today)
         .neq('status', 'cancelled');
       if (error) throw error;
-      return count || 0;
+      return (data || []) as { unit_id: number }[];
     },
   });
+  const arrivalsCount = arrivalsToday.length;
 
   // 3. Departures Today
-  const { data: departuresCount = 0 } = useQuery({
+  const { data: departuresToday = [] } = useQuery({
     queryKey: ['calendar-departures-today', today],
     queryFn: async () => {
-      if (!supabase) return 0;
-      const { count, error } = await supabase
+      if (!supabase) return [];
+      const { data, error } = await supabase
         .from('bookings')
-        .select('*', { count: 'exact', head: true })
+        .select('unit_id')
         .eq('check_out', today)
         .neq('status', 'cancelled');
       if (error) throw error;
-      return count || 0;
+      return (data || []) as { unit_id: number }[];
     },
   });
+  const departuresCount = departuresToday.length;
 
   // 4. In-House Bookings (Occupied Today)
   const { data: inHouseBookings = [] } = useQuery({
@@ -80,12 +91,12 @@ export const CalendarPage: React.FC = () => {
       if (!supabase) return [];
       const { data, error } = await supabase
         .from('booking_overview')
-        .select('id, unit_kind')
+        .select('id, unit_id, unit_kind')
         .lte('check_in', today)
         .gt('check_out', today)
         .in('status', ['confirmed', 'checked_in']);
       if (error) throw error;
-      return (data || []) as { id: string; unit_kind: string }[];
+      return (data || []) as { id: string; unit_id: number | null; unit_kind: string }[];
     },
   });
 
@@ -93,19 +104,42 @@ export const CalendarPage: React.FC = () => {
   const occupiedRoomsCount = inHouseBookings.filter((b) => b.unit_kind === 'room').length;
 
   // 5. Unpaid / Balance Due
-  const { data: unpaidCount = 0 } = useQuery({
+  const { data: unpaidBookings = [] } = useQuery({
     queryKey: ['calendar-unpaid-today'],
     queryFn: async () => {
-      if (!supabase) return 0;
-      const { count, error } = await supabase
+      if (!supabase) return [];
+      const { data, error } = await supabase
         .from('booking_overview')
-        .select('*', { count: 'exact', head: true })
+        .select('unit_id')
         .gt('balance', 0)
         .in('status', ['confirmed', 'checked_in']);
       if (error) throw error;
-      return count || 0;
+      return (data || []) as { unit_id: number | null }[];
     },
   });
+  const unpaidCount = unpaidBookings.length;
+
+  const kpiUnitIds = useMemo<Set<number> | null>(() => {
+    if (kpiFilter === 'all') return null;
+    if (kpiFilter === 'available') return new Set(availableUnits.map((u) => u.id));
+    if (kpiFilter === 'occupied') {
+      return new Set(
+        inHouseBookings.map((b) => b.unit_id).filter((id): id is number => typeof id === 'number')
+      );
+    }
+    if (kpiFilter === 'arrivals') return new Set(arrivalsToday.map((b) => b.unit_id));
+    if (kpiFilter === 'departures') return new Set(departuresToday.map((b) => b.unit_id));
+    if (kpiFilter === 'unpaid') {
+      return new Set(
+        unpaidBookings.map((b) => b.unit_id).filter((id): id is number => typeof id === 'number')
+      );
+    }
+    return null;
+  }, [kpiFilter, availableUnits, inHouseBookings, arrivalsToday, departuresToday, unpaidBookings]);
+
+  const toggleKpiFilter = (next: CalendarKpiFilter) => {
+    setKpiFilter((prev) => (prev === next ? 'all' : next));
+  };
 
   const handlePrev = () => {
     const shift = daysCount === 7 ? -3 : daysCount === 14 ? -7 : -14;
@@ -119,6 +153,7 @@ export const CalendarPage: React.FC = () => {
 
   const handleToday = () => {
     setStartDate(addDaysISO(todayISO(), -2));
+    setScrollTodaySignal((n) => n + 1);
   };
 
   const handleEnterFullscreen = () => {
@@ -144,6 +179,7 @@ export const CalendarPage: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isFullscreen) {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
         handleExitFullscreen();
       }
     };
@@ -160,6 +196,17 @@ export const CalendarPage: React.FC = () => {
     };
   }, [isFullscreen]);
 
+  // Ensure OS native fullscreen is exited when navigating away from CalendarPage
+  useEffect(() => {
+    return () => {
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch {}
+    };
+  }, []);
+
   return (
     <div className="space-y-2.5 sm:space-y-3 w-full text-start">
       {/* Page Header with New Booking Action */}
@@ -170,7 +217,7 @@ export const CalendarPage: React.FC = () => {
             variant="ghost"
             size="sm"
             onClick={() => setShowRibbon((v) => !v)}
-            className="text-xs text-muted hover:text-navy border border-line/60 bg-white shadow-xs"
+            className="text-xs text-muted hover:text-navy border border-line/60 bg-white shadow-sm"
             title={showRibbon ? t('calendar.hideRibbon') : t('calendar.showRibbon')}
           >
             <span>{showRibbon ? '▲' : '▼'}</span>
@@ -182,7 +229,7 @@ export const CalendarPage: React.FC = () => {
             variant="secondary"
             size="sm"
             onClick={handleEnterFullscreen}
-            className="flex-1 sm:flex-none shadow-xs font-bold flex items-center justify-center gap-1.5 border-navy/30 bg-navy/5 text-navy hover:bg-navy hover:text-white transition-all"
+            className="flex-1 sm:flex-none shadow-sm font-bold flex items-center justify-center gap-1.5 border-navy/30 bg-navy/5 text-navy hover:bg-navy hover:text-white transition-all"
             title={t('calendar.fullscreenTooltip')}
           >
             <span className="text-sm">⛶</span>
@@ -200,10 +247,18 @@ export const CalendarPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Reception Live Status Ribbon (5 KPIs) */}
+      {/* Reception Live Status Ribbon (5 clickable 1-tap KPI filters) */}
       {showRibbon && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => toggleKpiFilter('available')}
+            className={`text-start p-2.5 rounded-xl border shadow-sm flex items-center justify-between transition-all cursor-pointer ${
+              kpiFilter === 'available'
+                ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/40'
+                : 'bg-white border-line hover:border-navy/40'
+            }`}
+          >
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.availableToday')}</div>
               <div className="text-lg font-black text-success font-mono mt-0.5">
@@ -214,9 +269,17 @@ export const CalendarPage: React.FC = () => {
               </div>
             </div>
             <span className="text-xl">🟢</span>
-          </div>
+          </button>
 
-          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => toggleKpiFilter('occupied')}
+            className={`text-start p-2.5 rounded-xl border shadow-sm flex items-center justify-between transition-all cursor-pointer ${
+              kpiFilter === 'occupied'
+                ? 'bg-navy/5 border-navy ring-2 ring-navy/30'
+                : 'bg-white border-line hover:border-navy/40'
+            }`}
+          >
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.occupiedToday')}</div>
               <div className="text-lg font-black text-navy font-mono mt-0.5">
@@ -227,9 +290,17 @@ export const CalendarPage: React.FC = () => {
               </div>
             </div>
             <span className="text-xl">🏠</span>
-          </div>
+          </button>
 
-          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => toggleKpiFilter('arrivals')}
+            className={`text-start p-2.5 rounded-xl border shadow-sm flex items-center justify-between transition-all cursor-pointer ${
+              kpiFilter === 'arrivals'
+                ? 'bg-gold/15 border-gold ring-2 ring-gold/40'
+                : 'bg-white border-line hover:border-navy/40'
+            }`}
+          >
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.arrivalsToday')}</div>
               <div className="text-lg font-black text-navy font-mono mt-0.5">
@@ -237,9 +308,17 @@ export const CalendarPage: React.FC = () => {
               </div>
             </div>
             <span className="text-xl">🧳</span>
-          </div>
+          </button>
 
-          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => toggleKpiFilter('departures')}
+            className={`text-start p-2.5 rounded-xl border shadow-sm flex items-center justify-between transition-all cursor-pointer ${
+              kpiFilter === 'departures'
+                ? 'bg-stone/50 border-navy/60 ring-2 ring-navy/25'
+                : 'bg-white border-line hover:border-navy/40'
+            }`}
+          >
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.departuresToday')}</div>
               <div className="text-lg font-black text-muted font-mono mt-0.5">
@@ -247,9 +326,17 @@ export const CalendarPage: React.FC = () => {
               </div>
             </div>
             <span className="text-xl">🚪</span>
-          </div>
+          </button>
 
-          <div className="bg-white p-2.5 rounded-xl border border-line shadow-xs flex items-center justify-between col-span-2 sm:col-span-1">
+          <button
+            type="button"
+            onClick={() => toggleKpiFilter('unpaid')}
+            className={`text-start p-2.5 rounded-xl border shadow-sm flex items-center justify-between col-span-2 sm:col-span-1 transition-all cursor-pointer ${
+              kpiFilter === 'unpaid'
+                ? 'bg-rose-50 border-danger ring-2 ring-danger/35'
+                : 'bg-white border-line hover:border-danger/50'
+            }`}
+          >
             <div>
               <div className="text-[11px] text-muted font-semibold">{t('calendar.balanceDueAlert')}</div>
               <div className="text-lg font-black text-danger font-mono mt-0.5">
@@ -257,7 +344,7 @@ export const CalendarPage: React.FC = () => {
               </div>
             </div>
             <span className="text-xl">⚠️</span>
-          </div>
+          </button>
         </div>
       )}
 
@@ -276,7 +363,6 @@ export const CalendarPage: React.FC = () => {
         onUnitSearchChange={setUnitSearch}
         collapsedVillas={collapsedVillas}
         onToggleCollapseVillas={() => setCollapsedVillas((v) => !v)}
-        onFullscreen={handleEnterFullscreen}
       />
 
       {/* Interactive drag / touch hint */}
@@ -286,23 +372,29 @@ export const CalendarPage: React.FC = () => {
         <span className="lg:hidden">{t('calendar.dragHintTouch')}</span>
       </div>
 
-      {/* Grid */}
-      <RoomCalendar
-        startDate={startDate}
-        daysCount={daysCount}
-        unitFilter={unitFilter}
-        unitSearch={unitSearch}
-        collapsedVillas={collapsedVillas}
-        maxHeightClass={
-          showRibbon
-            ? 'max-h-[calc(100dvh-385px)] sm:max-h-[calc(100dvh-395px)] lg:max-h-[calc(100dvh-360px)]'
-            : 'max-h-[calc(100dvh-285px)] sm:max-h-[calc(100dvh-295px)] lg:max-h-[calc(100dvh-275px)]'
-        }
-      />
+      {/* Grid (unmounted while Fullscreen is open so only one grid exists in the DOM) */}
+      {!isFullscreen && (
+        <RoomCalendar
+          startDate={startDate}
+          daysCount={daysCount}
+          unitFilter={unitFilter}
+          unitSearch={unitSearch}
+          collapsedVillas={collapsedVillas}
+          kpiFilter={kpiFilter}
+          kpiUnitIds={kpiUnitIds}
+          onClearKpiFilter={() => setKpiFilter('all')}
+          scrollTodaySignal={scrollTodaySignal}
+          maxHeightClass={
+            showRibbon
+              ? 'max-h-[calc(100dvh-390px)] lg:max-h-[calc(100dvh-410px)] xl:max-h-[calc(100dvh-360px)]'
+              : 'max-h-[calc(100dvh-290px)] lg:max-h-[calc(100dvh-310px)] xl:max-h-[calc(100dvh-275px)]'
+          }
+        />
+      )}
 
       {/* Fullscreen Dedicated View (Focus Mode: Responsive on phone, tablet & desktop) */}
       {isFullscreen && (
-        <div className="fixed inset-0 z-50 bg-[#F4F6F8] flex flex-col w-screen h-screen h-[100dvh] overflow-hidden text-start animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 bg-[#F4F6F8] flex flex-col w-screen h-screen h-[100dvh] overflow-hidden text-start">
           {/* Fullscreen Header & Compact Navigation Bar */}
           <div className="bg-navy text-white px-3 sm:px-4 py-2 sm:py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2 shadow-md shrink-0">
             <div className="flex items-center justify-between gap-2">
@@ -313,7 +405,7 @@ export const CalendarPage: React.FC = () => {
                     <h2 className="text-xs sm:text-base font-black text-white truncate">
                       {t('calendar.fullscreenTitle')}
                     </h2>
-                    <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-gold text-navy font-mono shadow-xs shrink-0">
+                    <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-gold text-navy font-mono shadow-sm shrink-0">
                       {today}
                     </span>
                   </div>
@@ -333,7 +425,7 @@ export const CalendarPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExitFullscreen}
-                className="md:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-xs shrink-0"
+                className="md:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-sm shrink-0"
                 title={t('calendar.exitFullscreenTooltip')}
               >
                 <span className="text-sm">⤓</span>
@@ -347,8 +439,9 @@ export const CalendarPage: React.FC = () => {
                 type="button"
                 onClick={handlePrev}
                 className="px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
+                aria-label={t('calendar.prev')}
               >
-                ◀ <span className="hidden sm:inline">{t('calendar.prev')}</span>
+                {prevArrow} <span className="hidden sm:inline">{t('calendar.prev')}</span>
               </button>
               <DateInput
                 value={startDate}
@@ -358,7 +451,10 @@ export const CalendarPage: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => setStartDate(todayISO())}
+                onClick={() => {
+                  setStartDate(todayISO());
+                  setScrollTodaySignal((n) => n + 1);
+                }}
                 className="px-2.5 py-1.5 sm:py-1 text-xs font-bold rounded-lg bg-gold text-navy hover:bg-gold-light shrink-0"
               >
                 {t('calendar.todayBtn')}
@@ -367,8 +463,9 @@ export const CalendarPage: React.FC = () => {
                 type="button"
                 onClick={handleNext}
                 className="px-2.5 py-1.5 sm:py-1 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
+                aria-label={t('calendar.next')}
               >
-                <span className="hidden sm:inline">{t('calendar.next')}</span> ▶
+                <span className="hidden sm:inline">{t('calendar.next')}</span> {nextArrow}
               </button>
 
               {/* 7 / 14 / 30 Days Switcher in Fullscreen */}
@@ -392,16 +489,16 @@ export const CalendarPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setCollapsedVillas((v) => !v)}
-                className="hidden md:flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0"
               >
                 <span>🏛️</span>
-                <span>{collapsedVillas ? t('calendar.expandVillas') : t('calendar.collapseVillas')}</span>
+                <span className="hidden sm:inline">{collapsedVillas ? t('calendar.expandVillas') : t('calendar.collapseVillas')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleExitFullscreen}
-                className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-xs ms-1 shrink-0"
+                className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white text-navy hover:bg-stone transition-all shadow-sm ms-1 shrink-0"
                 title={t('calendar.exitFullscreenTooltip')}
               >
                 <span className="text-sm">⤓</span>
@@ -417,21 +514,21 @@ export const CalendarPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setUnitFilter('all')}
-                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'all' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'all' ? 'bg-navy text-white shadow-sm' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterAll')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnitFilter('villas')}
-                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'villas' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'villas' ? 'bg-navy text-white shadow-sm' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterVillas')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnitFilter('independent')}
-                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'independent' ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'}`}
+                  className={`flex-1 sm:flex-none px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${unitFilter === 'independent' ? 'bg-navy text-white shadow-sm' : 'text-muted hover:text-ink'}`}
                 >
                   {t('calendar.filterIndependent')}
                 </button>
@@ -446,14 +543,22 @@ export const CalendarPage: React.FC = () => {
               />
             </div>
 
-            {/* Sources mini legend */}
-            <div className="hidden lg:flex items-center gap-3 text-xs text-muted">
+            {/* Sources mini legend (dynamic from DB) */}
+            <div className="hidden lg:flex items-center gap-3 text-xs text-muted flex-wrap">
               <span className="font-bold text-[11px]">{t('calendar.sourcesLabel')}</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#2E7D4F]" />Walk-in</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#0064D2]" />Tiket.com</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#003580]" />Booking.com</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#B0287A]" />Agoda</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-muted/40" />{t('calendar.maintenanceLabel')}</span>
+              {sources.map((s) => (
+                <span key={s.code} className="flex items-center gap-1">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full inline-block"
+                    style={{ backgroundColor: s.color }}
+                  />
+                  {s.label}
+                </span>
+              ))}
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded bg-muted/40" />
+                {t('calendar.maintenanceLabel')}
+              </span>
             </div>
           </div>
 
@@ -465,6 +570,10 @@ export const CalendarPage: React.FC = () => {
               unitFilter={unitFilter}
               unitSearch={unitSearch}
               collapsedVillas={collapsedVillas}
+              kpiFilter={kpiFilter}
+              kpiUnitIds={kpiUnitIds}
+              onClearKpiFilter={() => setKpiFilter('all')}
+              scrollTodaySignal={scrollTodaySignal}
               maxHeightClass="h-full max-h-full"
             />
           </div>

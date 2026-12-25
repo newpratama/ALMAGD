@@ -19,12 +19,11 @@ export interface CalendarToolbarProps {
   onUnitSearchChange: (search: string) => void;
   collapsedVillas: boolean;
   onToggleCollapseVillas: () => void;
-  onFullscreen?: () => void;
 }
 
 const segmentClass = (active: boolean) =>
   `flex-1 sm:flex-none px-3 py-2 sm:py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-    active ? 'bg-navy text-white shadow-xs' : 'text-muted hover:text-ink'
+    active ? 'bg-navy text-white shadow-sm' : 'text-muted hover:text-ink'
   }`;
 
 export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
@@ -41,24 +40,26 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
   onUnitSearchChange,
   collapsedVillas,
   onToggleCollapseVillas,
-  onFullscreen,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const isRtl = lang === 'ar';
+  const prevArrow = isRtl ? '▶' : '◀';
+  const nextArrow = isRtl ? '◀' : '▶';
   const { data: sources = [] } = useBookingSources();
   const [isLegendOpen, setIsLegendOpen] = useState(false);
 
   const navBtn =
-    'min-h-10 sm:min-h-0 px-3 sm:px-2.5 py-2 sm:py-1 text-xs font-semibold rounded-lg border border-line bg-white hover:bg-stone/50 text-navy transition shadow-xs active:scale-[0.98]';
+    'min-h-10 sm:min-h-0 px-3 sm:px-2.5 py-2 sm:py-1 text-xs font-semibold rounded-lg border border-line bg-white hover:bg-stone/50 text-navy transition shadow-sm active:scale-[0.98]';
 
   return (
-    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-line shadow-xs space-y-2 text-start">
+    <div className="bg-white p-2.5 sm:p-3 rounded-xl border border-line shadow-sm space-y-2 text-start">
       {/* Top Row: Date Navigation & Day Count Range & Collapse Button */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
           {/* Navigation Group */}
           <div className="flex items-center gap-1.5">
-            <button type="button" onClick={onPrev} className={`${navBtn} shrink-0`}>
-              ◀ <span className="hidden sm:inline">{t('calendar.prev')}</span>
+            <button type="button" onClick={onPrev} className={`${navBtn} shrink-0`} aria-label={t('calendar.prev')}>
+              {prevArrow} <span className="hidden sm:inline">{t('calendar.prev')}</span>
             </button>
             <Input
               type="date"
@@ -74,8 +75,8 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             >
               {t('calendar.todayBtn')}
             </button>
-            <button type="button" onClick={onNext} className={`${navBtn} shrink-0`}>
-              <span className="hidden sm:inline">{t('calendar.next')}</span> ▶
+            <button type="button" onClick={onNext} className={`${navBtn} shrink-0`} aria-label={t('calendar.next')}>
+              <span className="hidden sm:inline">{t('calendar.next')}</span> {nextArrow}
             </button>
           </div>
 
@@ -93,28 +94,16 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
           </div>
         </div>
 
-        {/* Villa Collapse/Expand Toggle & Fullscreen Button */}
+        {/* Villa Collapse/Expand Toggle */}
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onToggleCollapseVillas}
-            className="flex-1 sm:flex-none min-h-10 sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border border-line bg-stone/30 hover:bg-stone/60 text-navy transition flex items-center justify-center gap-1.5 shadow-xs"
+            className="flex-1 sm:flex-none min-h-10 sm:min-h-0 px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border border-line bg-stone/30 hover:bg-stone/60 text-navy transition flex items-center justify-center gap-1.5 shadow-sm"
           >
             <span>🏛️</span>
             <span>{collapsedVillas ? t('calendar.expandVillas') : t('calendar.collapseVillas')}</span>
           </button>
-
-          {onFullscreen && (
-            <button
-              type="button"
-              onClick={onFullscreen}
-              className="flex-1 sm:flex-none min-h-10 sm:min-h-0 px-3.5 py-2 sm:py-1.5 text-xs font-bold rounded-lg bg-navy text-white hover:bg-navy-light transition flex items-center justify-center gap-1.5 shadow-xs"
-              title={t('calendar.fullscreenTooltip')}
-            >
-              <span className="text-sm">⛶</span>
-              <span>{t('calendar.fullscreenBtn')}</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -181,7 +170,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({
             {sources.map((s) => (
               <div key={s.code} className="flex items-center gap-1.5">
                 <span
-                  className="w-2.5 h-2.5 rounded-full inline-block shadow-xs"
+                  className="w-2.5 h-2.5 rounded-full inline-block shadow-sm"
                   style={{ backgroundColor: s.color }}
                 />
                 <span className="text-ink font-medium text-[11px]">{s.label}</span>

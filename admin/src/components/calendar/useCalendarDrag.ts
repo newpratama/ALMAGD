@@ -23,6 +23,7 @@ interface PendingDragSession {
   mode: CalendarDragMode;
   booking: CalendarBookingDetails;
   sourceUnit: Unit;
+  lastTargetUnit: Unit;
   startX: number;
   startY: number;
   startScrollLeft: number;
@@ -46,7 +47,7 @@ export interface UseCalendarDragOptions {
 const MOUSE_MOVE_THRESHOLD_PX = 6;
 const MOUSE_RESIZE_THRESHOLD_PX = 3;
 const TOUCH_LONG_PRESS_MS = 350;
-const TOUCH_RESIZE_MS = 120;
+const TOUCH_RESIZE_MS = 260;
 const TOUCH_CANCEL_DRIFT_PX = 8;
 const EDGE_SCROLL_MARGIN_PX = 48;
 const EDGE_SCROLL_MAX_SPEED = 14;
@@ -109,7 +110,7 @@ export function useCalendarDrag({
       const effectiveDeltaX = clientX - session.startX + scrollDeltaX;
       const deltaDays = computeDeltaDaysFromOffset(effectiveDeltaX, colW, rtl);
 
-      let targetUnit: Unit = session.sourceUnit;
+      let targetUnit: Unit = session.lastTargetUnit;
       if (session.mode === 'move' && typeof document.elementsFromPoint === 'function') {
         const elems = document.elementsFromPoint(clientX, clientY);
         for (const el of elems) {
@@ -119,6 +120,7 @@ export function useCalendarDrag({
             const matched = unitsList.find((u) => u.id === rawId);
             if (matched) {
               targetUnit = matched;
+              session.lastTargetUnit = matched;
               break;
             }
           }
@@ -174,9 +176,9 @@ export function useCalendarDrag({
     }
 
     if (session.mode === 'move') {
-      if (session.lastClientY < rect.top + EDGE_SCROLL_MARGIN_PX + 28) {
+      if (session.lastClientY < rect.top + EDGE_SCROLL_MARGIN_PX + 64) {
         const ratio =
-          1 - Math.max(0, session.lastClientY - (rect.top + 28)) / EDGE_SCROLL_MARGIN_PX;
+          1 - Math.max(0, session.lastClientY - (rect.top + 64)) / EDGE_SCROLL_MARGIN_PX;
         dy = -Math.ceil(ratio * EDGE_SCROLL_MAX_SPEED);
       } else if (session.lastClientY > rect.bottom - EDGE_SCROLL_MARGIN_PX) {
         const ratio =
@@ -241,9 +243,7 @@ export function useCalendarDrag({
           }
         } else {
           // Touch / Pen: moving finger during long-press cancels drag so scrolling works smoothly
-          if (session.mode === 'resize-end' && Math.abs(e.clientX - session.startX) >= 4) {
-            activateSession(session);
-          } else if (dist > TOUCH_CANCEL_DRIFT_PX) {
+          if (dist > TOUCH_CANCEL_DRIFT_PX) {
             cleanupSession();
           }
         }
@@ -333,6 +333,7 @@ export function useCalendarDrag({
         mode,
         booking,
         sourceUnit,
+        lastTargetUnit: sourceUnit,
         startX: e.clientX,
         startY: e.clientY,
         startScrollLeft: container ? container.scrollLeft : 0,

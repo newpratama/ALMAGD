@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -6,6 +6,7 @@ import { useUnits, type Unit } from '../../api/units';
 import { useBookingSources, useUpdateBooking } from '../../api/bookings';
 import { useCalendar, type CalendarOccupancyItem, type CalendarBookingDetails } from '../../api/calendar';
 import type { CalendarUnitFilter } from './CalendarToolbar';
+import type { CalendarKpiFilter } from '../../pages/CalendarPage';
 import {
   todayISO,
   eachNight,
@@ -16,6 +17,13 @@ import {
 } from '../../lib/dates';
 import { formatIDR } from '../../lib/money';
 import { friendlyError } from '../../lib/errors';
+import { broadcastDataChange } from '../../lib/broadcast';
+import {
+  getUnitHousekeeping,
+  setUnitHousekeepingStatus,
+  cycleHousekeepingStatus,
+} from '../../lib/housekeeping';
+import { buildBookingWhatsappMessage, buildWhatsappUrl } from '../../lib/whatsapp';
 import { getCalendarLayout } from '../../lib/calendarLayout';
 import { canHover, useViewportWidth } from '../../lib/useViewportWidth';
 import {
@@ -40,6 +48,10 @@ export interface RoomCalendarProps {
   unitSearch?: string;
   collapsedVillas?: boolean;
   maxHeightClass?: string;
+  kpiFilter?: CalendarKpiFilter;
+  kpiUnitIds?: Set<number> | null;
+  onClearKpiFilter?: () => void;
+  scrollTodaySignal?: number;
 }
 
 export const RoomCalendar: React.FC<RoomCalendarProps> = ({
@@ -49,6 +61,10 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   unitSearch = '',
   collapsedVillas = false,
   maxHeightClass,
+  kpiFilter = 'all',
+  kpiUnitIds = null,
+  onClearKpiFilter,
+  scrollTodaySignal = 0,
 }) => {
   const { t, lang } = useI18n();
   const navigate = useNavigate();
@@ -84,6 +100,36 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
     sourceUnit: Unit;
   } | null>(null);
 
+  // Empty-cell quick booking confirmation state (prevents accidental touch navigation)
+  const [pendingEmptyCell, setPendingEmptyCell] = useState<{
+    unit: Unit;
+    day: string;
+    nights: number;
+  } | null>(null);
+
+  // Maintenance / Block bar details modal state (touch-friendly)
+  const [selectedBlock, setSelectedBlock] = useState<{
+    reason: string;
+    unitName: string;
+    start: string;
+    end: string;
+  } | null>(null);
+
+  // Track vertical scroll metrics for smart Quick-Jump pill visibility
+  const [scrollMetrics, setScrollMetrics] = useState({
+    hasOverflow: false,
+    canScrollUp: false,
+    canScrollDown: false,
+  });
+
+  // Trigger re-render when local housekeeping statuses change
+  const [, setHkTick] = useState(0);
+  useEffect(() => {
+    const onHkUpdate = () => setHkTick((n) => n + 1);
+    window.addEventListener('almagd-housekeeping-updated', onHkUpdate);
+    return () => window.removeEventListener('almagd-housekeeping-updated', onHkUpdate);
+  }, []);
+
   // Floating Hover Card state
   const [hoveredData, setHoveredData] = useState<{
     item: CalendarOccupancyItem;
@@ -94,8 +140,69 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
   const { data: units = [], isLoading: loadingUnits } = useUnits();
   const { data: occupancy = [], isLoading: loadingOccupancy } = useCalendar(startDate, endDate);
+  // Dedicated occupancy slice for TODAY so unit status dots stay accurate on any navigated month
+  const { data: todayOccupancy = [] } = useCalendar(today, addDaysISO(today, 1));
   const { data: sources = [] } = useBookingSources();
   const updateBookingMutation = useUpdateBooking();
+
+  // Always map a booking back to its real owner unit (prevents child-room clicks from downgrading a whole villa)
+  const resolveOwnerUnit = useCallback(
+    (booking: CalendarBookingDetails, fallbackUnit: Unit): Unit => {
+      return units.find((u) => u.id === booking.unit_id) || fallbackUnit;
+    },
+    [units]
+  );
+
+  // Precompute child room counts per villa once
+  const childCountByVilla = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const u of units) {
+      if (u.kind === 'room' && u.parent_id) {
+        map.set(u.parent_id, (map.get(u.parent_id) || 0) + 1);
+      }
+    }
+    return map;
+  }, [units]);
+
+  // Cancel tap-to-move pick mode on Escape
+  useEffect(() => {
+    if (!pickTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPickTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pickTarget]);
+
+  const updateScrollMetrics = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const hasOverflow = el.scrollHeight > el.clientHeight + 40;
+    const canScrollUp = el.scrollTop > 40;
+    const canScrollDown = el.scrollTop + el.clientHeight < el.scrollHeight - 40;
+    setScrollMetrics((prev) =>
+      prev.hasOverflow === hasOverflow &&
+      prev.canScrollUp === canScrollUp &&
+      prev.canScrollDown === canScrollDown
+        ? prev
+        : { hasOverflow, canScrollUp, canScrollDown }
+    );
+  }, []);
+
+  // Scroll horizontally to Today whenever parent triggers scrollTodaySignal
+  useEffect(() => {
+    if (!scrollTodaySignal) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const todayTh = container.querySelector('th[data-is-today="true"]') as HTMLElement | null;
+    if (todayTh) {
+      todayTh.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    } else {
+      container.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+  }, [scrollTodaySignal]);
 
   const handleOpenProposal = useCallback((proposal: CalendarProposedAction) => {
     setHoveredData(null);
@@ -234,6 +341,29 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
     }
   }
 
+  // Map today's occupancy accurately regardless of navigated date range
+  const todayOccByRoom = new Map<number, CalendarOccupancyItem[]>();
+  const todayOccByVilla = new Map<number, CalendarOccupancyItem[]>();
+  for (const item of todayOccupancy) {
+    const rList = todayOccByRoom.get(item.room_id) || [];
+    rList.push(item);
+    todayOccByRoom.set(item.room_id, rList);
+
+    if (item.bookings?.unit_id) {
+      const vList = todayOccByVilla.get(item.bookings.unit_id) || [];
+      if (!vList.some((e) => e.booking_id === item.booking_id)) {
+        vList.push(item);
+        todayOccByVilla.set(item.bookings.unit_id, vList);
+      }
+    } else if (item.unit_blocks?.unit_id) {
+      const vList = todayOccByVilla.get(item.unit_blocks.unit_id) || [];
+      if (!vList.some((e) => e.block_id === item.block_id)) {
+        vList.push(item);
+        todayOccByVilla.set(item.unit_blocks.unit_id, vList);
+      }
+    }
+  }
+
   // Filter units
   const filteredUnits = units.filter((unit) => {
     if (unitFilter === 'villas' && unit.kind !== 'villa') return false;
@@ -241,8 +371,13 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
       if (unit.kind !== 'room' || unit.parent_id !== null) return false;
     }
 
-    // Check if parent villa is collapsed
-    if (unit.kind === 'room' && unit.parent_id) {
+    // 1-tap KPI filter
+    if (kpiFilter !== 'all' && kpiUnitIds && !kpiUnitIds.has(unit.id)) {
+      return false;
+    }
+
+    // Check if parent villa is collapsed (skip collapsing when a KPI filter isolates specific child rooms)
+    if (kpiFilter === 'all' && unit.kind === 'room' && unit.parent_id) {
       const isParentVillaCollapsed = collapsedVillas
         ? !toggledVillaIds.has(unit.parent_id)
         : toggledVillaIds.has(unit.parent_id);
@@ -283,6 +418,16 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
     return true;
   });
 
+  // Keep Quick-Jump pill overflow state synced when units or container height change
+  useEffect(() => {
+    updateScrollMetrics();
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => updateScrollMetrics());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [filteredUnits.length, loadingUnits, loadingOccupancy, updateScrollMetrics]);
+
   const toggleVilla = (villaId: number) => {
     setToggledVillaIds((prev) => {
       const next = new Set(prev);
@@ -294,7 +439,24 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
   const getUnitTodayStatus = (unit: Unit) => {
     const isVilla = unit.kind === 'villa';
-    const items = isVilla ? occupancyByVilla.get(unit.id) || [] : occupancyByRoom.get(unit.id) || [];
+    const items = isVilla
+      ? todayOccByVilla.get(unit.id) || []
+      : todayOccByRoom.get(unit.id) || [];
+
+    // Pending/overdue departure: checked_in booking whose check_out <= today
+    const overdueItem = items.find(
+      (item) =>
+        item.bookings &&
+        item.bookings.status === 'checked_in' &&
+        item.bookings.check_out <= today
+    );
+    if (overdueItem) {
+      return {
+        color: 'bg-danger animate-pulse',
+        title: t('calendar.pendingCheckoutToday'),
+      };
+    }
+
     const todayItem = items.find((item) => {
       try {
         const { start, end } = parseDateRange(item.stay);
@@ -317,15 +479,37 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
   const handleQuickStatusChange = async (newStatus: string) => {
     if (!selectedBooking) return;
+    if (newStatus === 'checked_in' && selectedBooking.check_in > today) {
+      const ok = window.confirm(
+        t('calendar.earlyCheckInConfirm', { date: selectedBooking.check_in })
+      );
+      if (!ok) return;
+    }
+    if (newStatus === 'checked_out' && Number(selectedBooking.balance || 0) > 0) {
+      const ok = window.confirm(
+        t('calendar.unpaidCheckOutConfirm', {
+          amount: formatIDR(Number(selectedBooking.balance || 0)),
+        })
+      );
+      if (!ok) return;
+    }
+
     try {
       await updateBookingMutation.mutateAsync({
         id: selectedBooking.id,
         updates: { status: newStatus },
       });
+      if (newStatus === 'checked_out' && selectedUnit) {
+        setUnitHousekeepingStatus(selectedUnit.id, 'dirty');
+      }
       showToast('success', t('common.success'));
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
-      queryClient.invalidateQueries({ queryKey: ['calendar-occupied-today'] });
+      queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-arrivals-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-departures-today'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-inhouse-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-unpaid-today'] });
+      broadcastDataChange('bookings');
       setIsQuickModalOpen(false);
     } catch (err) {
       showToast('error', t(friendlyError(err)));
@@ -341,7 +525,35 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
   }
 
   return (
-    <div className="bg-white rounded-xl border border-line shadow-xs overflow-hidden text-start w-full relative flex flex-col">
+    <div className="bg-white rounded-xl border border-line shadow-sm overflow-hidden text-start w-full relative flex flex-col">
+      {/* Active KPI Filter Banner */}
+      {kpiFilter !== 'all' && onClearKpiFilter && (
+        <div className="bg-navy/5 border-b border-navy/15 px-3 py-1.5 flex items-center justify-between gap-2 text-xs shrink-0">
+          <span className="font-bold text-navy">
+            {t('calendar.kpiFilterActive', {
+              label:
+                kpiFilter === 'available'
+                  ? t('calendar.availableToday')
+                  : kpiFilter === 'occupied'
+                  ? t('calendar.occupiedToday')
+                  : kpiFilter === 'arrivals'
+                  ? t('calendar.arrivalsToday')
+                  : kpiFilter === 'departures'
+                  ? t('calendar.departuresToday')
+                  : t('calendar.balanceDueAlert'),
+            })}{' '}
+            <span className="font-mono text-muted">({filteredUnits.length})</span>
+          </span>
+          <button
+            type="button"
+            onClick={onClearKpiFilter}
+            className="px-2.5 py-1 rounded-md bg-white border border-navy/25 text-navy font-bold hover:bg-navy hover:text-white transition-colors text-[11px]"
+          >
+            ✕ {t('calendar.clearKpiFilter')}
+          </button>
+        </div>
+      )}
+
       {/* Tap-to-Move Guided Banner (for phone/tablet/desktop) */}
       {pickTarget && (
         <div className="bg-navy text-white px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-xs z-40 shrink-0 shadow-sm">
@@ -372,6 +584,10 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
       <div
         ref={scrollContainerRef}
+        onScroll={() => {
+          if (hoveredData) setHoveredData(null);
+          updateScrollMetrics();
+        }}
         className={`overflow-x-auto overflow-y-auto ${
           maxHeightClass || 'max-h-[calc(100dvh-360px)]'
         } min-h-[280px] relative overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin]`}
@@ -392,11 +608,11 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
           </colgroup>
 
           {/* Header Row: Days */}
-          <thead className="sticky top-0 z-30 bg-stone/95 backdrop-blur-xs shadow-xs border-b border-line">
+          <thead className="sticky top-0 z-30 bg-stone/95 backdrop-blur-sm shadow-sm border-b border-line">
             <tr>
               {/* Unit Column Header */}
               <th
-                className="sticky start-0 z-40 bg-stone p-2 sm:p-3 text-start font-bold text-navy border-e border-line shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)]"
+                className="sticky start-0 z-40 bg-stone p-2 sm:p-3 text-start font-bold text-navy border-e border-line ltr:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.12)] rtl:shadow-[-2px_0_4px_-2px_rgba(0,0,0,0.12)]"
                 style={{ width: layout.unitColWidth, minWidth: layout.unitColWidth }}
               >
                 <div className="flex items-center justify-between gap-1">
@@ -437,6 +653,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 return (
                   <th
                     key={date}
+                    data-is-today={isCurrentToday ? 'true' : undefined}
                     className={`px-0.5 py-1.5 sm:p-2 text-center border-e border-line transition-colors overflow-hidden ${
                       isDropHeaderHighlight
                         ? isDropHeaderConflict
@@ -464,7 +681,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
           {/* Body: Units & Calendar Rows */}
           <tbody className="divide-y divide-line">
-            {filteredUnits.map((unit) => {
+            {filteredUnits.map((unit, unitIdx) => {
               const isVilla = unit.kind === 'villa';
               const isChildRoom = unit.kind === 'room' && unit.parent_id !== null;
               const isVillaCollapsed = isVilla
@@ -474,13 +691,19 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 : false;
 
               const todayStatus = getUnitTodayStatus(unit);
+              const hkStatus = getUnitHousekeeping(unit.id);
 
               // Items for this row
               const rowItems = isVilla
                 ? occupancyByVilla.get(unit.id) || []
                 : occupancyByRoom.get(unit.id) || [];
 
-              const isIndependentStart = unit.name === 'Kamar Lepas 1';
+              const prevUnit = unitIdx > 0 ? filteredUnits[unitIdx - 1] : null;
+              const isIndependentStart =
+                !isVilla &&
+                unit.parent_id === null &&
+                prevUnit !== null &&
+                (prevUnit.kind === 'villa' || prevUnit.parent_id !== null);
               const hasDivider = isVilla || isIndependentStart;
 
               return (
@@ -494,7 +717,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 >
                   {/* Sticky Unit Column */}
                   <td
-                    className={`sticky start-0 z-20 p-1.5 sm:p-2.5 border-e border-line shadow-[2px_0_4px_-2px_rgba(0,0,0,0.10)] overflow-hidden ${
+                    className={`sticky start-0 z-20 p-1.5 sm:p-2.5 border-e border-line ltr:shadow-[2px_0_4px_-2px_rgba(0,0,0,0.10)] rtl:shadow-[-2px_0_4px_-2px_rgba(0,0,0,0.10)] overflow-hidden ${
                       hasDivider ? 'border-t-4 border-navy/30' : ''
                     } ${
                       isVilla
@@ -513,10 +736,12 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                             title={isVillaCollapsed ? t('calendar.expandVillas') : t('calendar.collapseVillas')}
                             aria-label={isVillaCollapsed ? t('calendar.expandVillas') : t('calendar.collapseVillas')}
                           >
-                            {isVillaCollapsed ? '▸' : '▾'}
+                            {isVillaCollapsed ? (isRtl ? '◂' : '▸') : '▾'}
                           </button>
                         ) : isChildRoom ? (
-                          <span className="text-muted/60 text-[10px] ps-1 sm:ps-4 shrink-0">└</span>
+                          <span className="text-muted/60 text-[10px] ps-1 sm:ps-4 shrink-0">
+                            {isRtl ? '┘' : '└'}
+                          </span>
                         ) : null}
 
                         <div className="min-w-0">
@@ -533,6 +758,31 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                             >
                               {unit.name}
                             </span>
+                            {unit.active && hkStatus !== 'clean' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  cycleHousekeepingStatus(unit.id);
+                                }}
+                                title={
+                                  hkStatus === 'dirty'
+                                    ? lang === 'ar'
+                                      ? 'تحتاج تنظيف (انقر للتغيير)'
+                                      : 'Perlu dibersihkan (klik)'
+                                    : lang === 'ar'
+                                    ? 'جاري التنظيف (انقر للتغيير)'
+                                    : 'Sedang dibersihkan (klik)'
+                                }
+                                className={`shrink-0 text-[9px] px-1 py-0.5 rounded font-bold leading-none ${
+                                  hkStatus === 'dirty'
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : 'bg-sky-100 text-sky-800 border border-sky-300'
+                                }`}
+                              >
+                                🧹
+                              </button>
+                            )}
                           </div>
                           <div className="hidden sm:block text-[10px] text-muted font-mono ps-3 truncate">
                             {unit.default_rate && Number(unit.default_rate) > 0
@@ -547,7 +797,9 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                       {isVilla && (
                         <span className="hidden md:inline text-[10px] bg-gold/15 text-gold-text px-1.5 py-0.5 rounded font-semibold shrink-0">
                           {unit.active ? (
-                            `${units.filter((u) => u.parent_id === unit.id).length || 4} Kamar`
+                            t('calendar.roomsCount', {
+                              count: childCountByVilla.get(unit.id) || 0,
+                            })
                           ) : (
                             <span className="text-amber-800 font-bold">{lang === 'ar' ? 'صيانة' : 'Maintenance'}</span>
                           )}
@@ -638,6 +890,19 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         (!matchingItem || matchingItem.booking_id === pickTarget.booking.id)
                     );
 
+                    const hasPendingCheckoutToday =
+                      isCurrentToday &&
+                      !matchingItem &&
+                      (isVilla
+                        ? todayOccByVilla.get(unit.id) || []
+                        : todayOccByRoom.get(unit.id) || []
+                      ).some(
+                        (item) =>
+                          item.bookings &&
+                          item.bookings.status === 'checked_in' &&
+                          item.bookings.check_out <= today
+                      );
+
                     return (
                       <td
                         key={day}
@@ -651,10 +916,20 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                           }
                           if (matchingItem?.bookings) {
                             setSelectedBooking(matchingItem.bookings);
-                            setSelectedUnit(unit);
+                            setSelectedUnit(resolveOwnerUnit(matchingItem.bookings, unit));
                             setIsQuickModalOpen(true);
+                          } else if (matchingItem?.unit_blocks) {
+                            const { start, end } = parseDateRange(matchingItem.stay);
+                            setSelectedBlock({
+                              reason: matchingItem.unit_blocks.reason || t('unitStatus.blocked'),
+                              unitName: unit.name,
+                              start,
+                              end,
+                            });
+                          } else if (!unit.active) {
+                            showToast('warning', t('calendar.conflictUnitInactive'));
                           } else if (!matchingItem) {
-                            navigate(`/bookings/new?unit=${unit.id}&from=${day}`);
+                            setPendingEmptyCell({ unit, day, nights: 1 });
                           }
                         }}
                         className={`p-0 border-e border-line relative text-center cursor-pointer transition-colors ${
@@ -674,8 +949,20 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         } ${dayIndex === 0 || day.endsWith('-01') ? 'border-s-2 border-s-navy/20' : ''}`}
                         style={{ height: layout.rowHeight }}
                       >
+                        {/* Pending Check-out Alert inside Today's cell */}
+                        {hasPendingCheckoutToday && !dragState && !pickTarget && (
+                          <div
+                            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+                            title={t('calendar.pendingCheckoutToday')}
+                          >
+                            <span className="text-[10px] font-black px-1 py-0.5 rounded bg-danger/15 text-danger border border-danger/40 animate-pulse">
+                              🚪!
+                            </span>
+                          </div>
+                        )}
+
                         {/* Empty Cell Hover Indicator (mouse devices only) */}
-                        {!matchingItem && !dragState && !pickTarget && hoverCapable && (
+                        {!matchingItem && !hasPendingCheckoutToday && !dragState && !pickTarget && hoverCapable && (
                           <div className="absolute inset-0 opacity-0 hover:opacity-100 flex items-center justify-center text-[10px] text-muted font-bold transition-opacity">
                             +
                           </div>
@@ -684,6 +971,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                         {/* Occupancy Bar */}
                         {matchingItem && isBarStart && (
                           <div
+                            onContextMenu={(e) => e.preventDefault()}
                             onPointerDown={(e) => {
                               setHoveredData(null);
                               if (pickTarget) return;
@@ -700,8 +988,16 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                               }
                               if (matchingItem.bookings) {
                                 setSelectedBooking(matchingItem.bookings);
-                                setSelectedUnit(unit);
+                                setSelectedUnit(resolveOwnerUnit(matchingItem.bookings, unit));
                                 setIsQuickModalOpen(true);
+                              } else if (matchingItem.unit_blocks) {
+                                const { start, end } = parseDateRange(matchingItem.stay);
+                                setSelectedBlock({
+                                  reason: matchingItem.unit_blocks.reason || t('unitStatus.blocked'),
+                                  unitName: unit.name,
+                                  start,
+                                  end,
+                                });
                               }
                             }}
                             onPointerEnter={(e) => {
@@ -732,7 +1028,9 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 : barColor,
                               width: `calc(${barSpan * 100}% - 3px)`,
                             }}
-                            className={`absolute top-1 bottom-1 start-0.5 z-10 rounded-md px-1 sm:px-2 flex items-center justify-start text-[11px] font-semibold transition-all hover:brightness-110 active:brightness-95 shadow-xs border overflow-hidden ${
+                            className={`absolute top-1 bottom-1 start-0.5 z-10 rounded-md px-1 sm:px-2 flex items-center justify-start text-[11px] font-semibold transition-all hover:brightness-110 active:brightness-95 shadow-sm border overflow-hidden [-webkit-touch-callout:none] ${
+                              matchingItem.bookings?.status === 'checked_out' ? 'opacity-60' : ''
+                            } ${
                               isBeingDragged ? 'opacity-40 scale-[0.98] ring-2 ring-white' : ''
                             } ${
                               barDraggable && !pickTarget
@@ -743,7 +1041,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                 ? 'text-gold-text border-gold/40 border-dashed bg-[repeating-linear-gradient(45deg,transparent,transparent_5px,rgba(212,160,23,0.12)_5px,rgba(212,160,23,0.12)_10px)]'
                                 : isVillaBlockPattern
                                 ? 'text-navy border-slate-400 border-dashed bg-[repeating-linear-gradient(45deg,transparent,transparent_5px,rgba(113,128,150,0.15)_5px,rgba(113,128,150,0.15)_10px)]'
-                                : 'text-white border-white/20'
+                                : 'text-white border-white/20 border-s-4 border-s-white/40'
                             }`}
                           >
                             {/* Inner Bar Content */}
@@ -774,20 +1072,26 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                   </span>
                                 </div>
 
-                                {/* Financial status pill */}
-                                {barSpan >= (isPhone ? 3 : 2) && matchingItem.bookings.balance !== undefined && (
-                                  <span
-                                    className={`shrink-0 text-[9px] font-bold px-1 py-0.2 rounded font-mono ${
-                                      Number(matchingItem.bookings.balance) > 0
-                                        ? 'bg-danger text-white'
-                                        : 'bg-success text-white'
-                                    }`}
-                                  >
-                                    {Number(matchingItem.bookings.balance) > 0
-                                      ? `⚠️ ${formatIDR(Number(matchingItem.bookings.balance))}`
-                                      : '✓'}
-                                  </span>
-                                )}
+                                {/* Financial status pill (show compact unpaid dot even on 1-night stays!) */}
+                                {matchingItem.bookings.balance !== undefined &&
+                                  (barSpan >= (isPhone ? 3 : 2) ? (
+                                    <span
+                                      className={`shrink-0 text-[9px] font-bold px-1 py-0.5 rounded font-mono ${
+                                        Number(matchingItem.bookings.balance) > 0
+                                          ? 'bg-danger text-white'
+                                          : 'bg-success text-white'
+                                      }`}
+                                    >
+                                      {Number(matchingItem.bookings.balance) > 0
+                                        ? `⚠️ ${formatIDR(Number(matchingItem.bookings.balance))}`
+                                        : '✓'}
+                                    </span>
+                                  ) : Number(matchingItem.bookings.balance) > 0 ? (
+                                    <span
+                                      className="shrink-0 w-2 h-2 rounded-full bg-danger ring-1 ring-white"
+                                      title={`${t('calendar.unpaidBadge')}: ${formatIDR(Number(matchingItem.bookings.balance))}`}
+                                    />
+                                  ) : null)}
                               </div>
                             ) : (
                               <span className="truncate text-[11px]">
@@ -807,9 +1111,9 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                                   }
                                 }}
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute top-0 bottom-0 end-0 w-7 sm:w-6 lg:w-5 flex items-center justify-end pe-0.5 cursor-ew-resize touch-none z-20 group/handle"
+                                className="absolute top-0 bottom-0 end-0 w-4 sm:w-5 flex items-center justify-end pe-0.5 cursor-ew-resize touch-pan-y z-20 group/handle"
                               >
-                                <span className="w-1 h-4 sm:h-5 rounded-full bg-white/85 group-hover/handle:bg-white group-hover/handle:w-1.5 shadow-xs transition-all group-hover/handle:scale-y-110" />
+                                <span className="w-1 h-4 sm:h-5 rounded-full bg-white/85 group-hover/handle:bg-white group-hover/handle:w-1.5 shadow-sm transition-all group-hover/handle:scale-y-110" />
                               </div>
                             )}
                           </div>
@@ -834,38 +1138,44 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
         </table>
       </div>
 
-      {/* Quick Jump Floating Pill (hidden while dragging) */}
-      {!dragState && (
-        <div className="absolute bottom-3 end-3 z-30 flex items-center gap-1 bg-white/95 backdrop-blur-xs border border-line rounded-full shadow-md p-1">
-          <button
-            type="button"
-            onClick={() =>
-              scrollContainerRef.current?.scrollTo({
-                top: scrollContainerRef.current.scrollHeight,
-                behavior: 'smooth',
-              })
-            }
-            className="px-2.5 py-1 rounded-full text-[11px] font-bold text-navy hover:bg-navy hover:text-white transition-colors flex items-center gap-1"
-            title={t('calendar.jumpToBottom')}
-          >
-            <span>↓</span>
-            <span>{t('calendar.jumpToBottom')}</span>
-          </button>
-          <span className="h-3.5 w-px bg-line" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={() =>
-              scrollContainerRef.current?.scrollTo({
-                top: 0,
-                behavior: 'smooth',
-              })
-            }
-            className="px-2.5 py-1 rounded-full text-[11px] font-bold text-muted hover:bg-stone/70 hover:text-navy transition-colors flex items-center gap-1"
-            title={t('calendar.jumpToTop')}
-          >
-            <span>↑</span>
-            <span>{t('calendar.jumpToTop')}</span>
-          </button>
+      {/* Smart Quick Jump Floating Pill (docked over sticky unit column, only when scrollable) */}
+      {!dragState && scrollMetrics.hasOverflow && (
+        <div className="absolute bottom-2 start-2 z-30 flex items-center gap-1 bg-white/95 backdrop-blur-sm border border-line rounded-full shadow-md p-1">
+          {scrollMetrics.canScrollDown && (
+            <button
+              type="button"
+              onClick={() =>
+                scrollContainerRef.current?.scrollTo({
+                  top: scrollContainerRef.current.scrollHeight,
+                  behavior: 'smooth',
+                })
+              }
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold text-navy hover:bg-navy hover:text-white transition-colors flex items-center gap-1"
+              title={t('calendar.jumpToBottom')}
+            >
+              <span>↓</span>
+              <span>{t('calendar.jumpToBottom')}</span>
+            </button>
+          )}
+          {scrollMetrics.canScrollDown && scrollMetrics.canScrollUp && (
+            <span className="h-3.5 w-px bg-line" aria-hidden="true" />
+          )}
+          {scrollMetrics.canScrollUp && (
+            <button
+              type="button"
+              onClick={() =>
+                scrollContainerRef.current?.scrollTo({
+                  top: 0,
+                  behavior: 'smooth',
+                })
+              }
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold text-muted hover:bg-stone/70 hover:text-navy transition-colors flex items-center gap-1"
+              title={t('calendar.jumpToTop')}
+            >
+              <span>↑</span>
+              <span>{t('calendar.jumpToTop')}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -884,7 +1194,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 ? Math.max(16, window.innerWidth - hoveredData.x - 20)
                 : undefined,
           }}
-          className="z-50 bg-navy-dark text-white p-3.5 rounded-xl shadow-2xl border border-white/10 w-72 pointer-events-none text-xs text-start space-y-2 animate-fadeIn"
+          className="z-50 bg-navy-dark text-white p-3.5 rounded-xl shadow-2xl border border-white/10 w-72 pointer-events-none text-xs text-start space-y-2"
         >
           {hoveredData.item.bookings ? (
             <>
@@ -1014,18 +1324,70 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 <h3 className="text-base font-black text-navy break-words">
                   {selectedBooking.guests?.full_name || selectedBooking.notes || t('booking.unassignedGuest')}
                 </h3>
-                <div className="font-mono text-xs text-muted mt-0.5">
-                  {selectedBooking.code} • {sourceLabelMap.get(selectedBooking.source_code) || selectedBooking.source_code}
+                <div className="font-mono text-xs text-muted mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {selectedBooking.code} • {sourceLabelMap.get(selectedBooking.source_code) || selectedBooking.source_code}
+                  </span>
+                  {selectedUnit?.kind === 'villa' && (
+                    <span className="text-[10px] font-sans font-bold px-1.5 py-0.5 rounded bg-gold/20 text-navy">
+                      🏛️ {t('calendar.wholeVilla')}
+                    </span>
+                  )}
                 </div>
-                {selectedBooking.guests?.phone && (
-                  <a
-                    href={`tel:${selectedBooking.guests.phone}`}
-                    dir="ltr"
-                    className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-navy hover:underline mt-1"
-                  >
-                    📞 {selectedBooking.guests.phone}
-                  </a>
+                {selectedBooking.ota_reference && (
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <span className="text-[11px] font-mono bg-white border border-line px-1.5 py-0.5 rounded text-ink">
+                      #{selectedBooking.ota_reference}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(selectedBooking.ota_reference || '');
+                        showToast('success', t('calendar.copiedToast'));
+                      }}
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-navy/10 text-navy hover:bg-navy hover:text-white transition-colors"
+                    >
+                      {t('calendar.copyRefBtn')}
+                    </button>
+                  </div>
                 )}
+                {selectedBooking.guests?.phone && (() => {
+                  const waMessage = buildBookingWhatsappMessage({
+                    lang,
+                    code: selectedBooking.code,
+                    guestName: selectedBooking.guests?.full_name,
+                    unitName: selectedUnit?.name,
+                    checkIn: selectedBooking.check_in,
+                    checkOut: selectedBooking.check_out,
+                    nights: selectedBooking.nights,
+                    sourceCode: selectedBooking.source_code,
+                    sourceLabel: sourceLabelMap.get(selectedBooking.source_code) || selectedBooking.source_code,
+                    otaReference: selectedBooking.ota_reference,
+                    totalAmount: Number(selectedBooking.total_amount || 0),
+                    paidAmount: Number(selectedBooking.paid || 0),
+                    balance: Number(selectedBooking.balance || 0),
+                  });
+                  const { url: waUrl } = buildWhatsappUrl(selectedBooking.guests?.phone, waMessage);
+                  return (
+                    <div className="flex items-center gap-2 flex-wrap mt-1.5">
+                      <a
+                        href={`tel:${selectedBooking.guests.phone}`}
+                        dir="ltr"
+                        className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-navy hover:underline"
+                      >
+                        📞 {selectedBooking.guests.phone}
+                      </a>
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition-colors"
+                      >
+                        💬 WhatsApp
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
               <Badge variant={selectedBooking.status === 'checked_in' ? 'success' : 'navy'}>
                 {t(`status.${selectedBooking.status}`)}
@@ -1061,6 +1423,12 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                     {t('booking.nightsCount', { count: selectedBooking.nights || 1 })}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-muted">{t('booking.adults')} / {t('booking.children')}:</span>
+                  <span className="font-semibold text-ink font-mono">
+                    {selectedBooking.adults || 1} / {selectedBooking.children || 0}
+                  </span>
+                </div>
               </div>
 
               {/* Financial Box */}
@@ -1068,7 +1436,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                 <div className="font-bold text-navy text-[11px] uppercase border-b border-line pb-1 flex justify-between">
                   <span>💰 {t('booking.totalAmount')}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
                       Number(selectedBooking.balance || 0) <= 0
                         ? 'bg-success text-white'
                         : 'bg-danger text-white'
@@ -1104,6 +1472,13 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
               </div>
             </div>
 
+            {selectedBooking.notes && (
+              <div className="p-2.5 bg-amber-50/60 border border-amber-200 rounded-lg text-[11px] text-ink whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                <span className="font-bold text-navy me-1">📝 {t('booking.notes')}:</span>
+                {selectedBooking.notes}
+              </div>
+            )}
+
             {/* Quick Action Buttons */}
             <div className="pt-3 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 border-t border-line pb-[env(safe-area-inset-bottom)]">
               <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:[&>button]:flex-none [&>button]:min-h-11 lg:[&>button]:min-h-9">
@@ -1125,6 +1500,19 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
                     className="font-semibold"
                   >
                     🚪 {t('booking.checkOutBtn')}
+                  </Button>
+                )}
+                {Number(selectedBooking.balance || 0) > 0 && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setIsQuickModalOpen(false);
+                      navigate(`/bookings/${selectedBooking.id}`);
+                    }}
+                    className="font-semibold"
+                  >
+                    💳 {t('calendar.collectPaymentBtn')}
                   </Button>
                 )}
                 {(selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
@@ -1192,7 +1580,7 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
 
         return (
           <div
-            className={`fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[60] pointer-events-none max-w-[calc(100vw-24px)] rounded-2xl px-3.5 py-2 shadow-2xl border-2 text-xs text-start backdrop-blur-xs ${
+            className={`fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[60] pointer-events-none max-w-[calc(100vw-24px)] rounded-2xl px-3.5 py-2 shadow-2xl border-2 text-xs text-start backdrop-blur-sm ${
               dragState.proposal.conflict
                 ? 'bg-danger/95 text-white border-white/60'
                 : 'bg-navy/95 text-white border-emerald-400'
@@ -1246,6 +1634,128 @@ export const RoomCalendar: React.FC<RoomCalendarProps> = ({
           </div>
         );
       })()}
+
+      {/* Empty-Cell Quick Booking Modal (prevents accidental touch navigation) */}
+      <Modal
+        isOpen={Boolean(pendingEmptyCell)}
+        onClose={() => setPendingEmptyCell(null)}
+        title={t('calendar.emptyCellConfirmTitle')}
+        maxWidth="sm"
+      >
+        {pendingEmptyCell && (
+          <div className="space-y-4 text-start text-xs">
+            <div className="p-3 rounded-xl bg-stone/30 border border-line space-y-1">
+              <div className="text-sm font-black text-navy">{pendingEmptyCell.unit.name}</div>
+              <div className="font-mono text-muted" dir="ltr">
+                {pendingEmptyCell.day} → {addDaysISO(pendingEmptyCell.day, pendingEmptyCell.nights)}
+              </div>
+              {pendingEmptyCell.unit.default_rate && Number(pendingEmptyCell.unit.default_rate) > 0 && (
+                <div className="text-[11px] font-bold text-ink font-mono">
+                  {formatIDR(Number(pendingEmptyCell.unit.default_rate) * pendingEmptyCell.nights)}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[1, 2, 3, 7].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() =>
+                    setPendingEmptyCell((prev) => (prev ? { ...prev, nights: n } : null))
+                  }
+                  className={`py-2 rounded-lg font-bold border transition-colors min-h-10 ${
+                    pendingEmptyCell.nights === n
+                      ? 'bg-navy text-white border-navy'
+                      : 'bg-white text-ink border-line hover:border-navy/40'
+                  }`}
+                >
+                  {t('calendar.nightsCountShort', { count: n })}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPendingEmptyCell(null)}
+                className="min-h-10"
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-h-10 font-bold"
+                onClick={() => {
+                  const target = pendingEmptyCell;
+                  setPendingEmptyCell(null);
+                  navigate(
+                    `/bookings/new?unit=${target.unit.id}&from=${target.day}&to=${addDaysISO(
+                      target.day,
+                      target.nights
+                    )}&returnTo=/calendar`
+                  );
+                }}
+              >
+                {t('calendar.createBookingForDatesBtn')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Block / Maintenance Details Modal (touch-friendly) */}
+      <Modal
+        isOpen={Boolean(selectedBlock)}
+        onClose={() => setSelectedBlock(null)}
+        title={t('calendar.blockDetailsTitle')}
+        maxWidth="sm"
+      >
+        {selectedBlock && (
+          <div className="space-y-3 text-start text-xs">
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+              <div className="text-sm font-black text-navy">
+                🔒 {selectedBlock.reason}
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted">{t('booking.unit')}:</span>
+                <span className="font-bold text-ink">{selectedBlock.unitName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted">{t('common.from')}:</span>
+                <span className="font-mono">{selectedBlock.start}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted">{t('common.to')}:</span>
+                <span className="font-mono">{selectedBlock.end}</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedBlock(null)}
+                className="min-h-10"
+              >
+                {t('common.close')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-h-10 font-bold"
+                onClick={() => {
+                  setSelectedBlock(null);
+                  navigate('/settings?tab=blocks');
+                }}
+              >
+                {t('calendar.manageBlocksBtn')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Calendar Action Confirmation Modal (Move / Reassign / Modify Dates / Extend) */}
       <CalendarActionConfirmModal

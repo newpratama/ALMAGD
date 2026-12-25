@@ -27,6 +27,7 @@ export const NewBookingPage: React.FC = () => {
   const preselectedGuestId = guestParam || null;
   const preselectedSource = sourceParam || null;
   const preselectedOtaRef = otaRefParam || null;
+  const returnToParam = searchParams.get('returnTo');
 
   const draftScopeKey = useMemo(
     () =>
@@ -55,7 +56,9 @@ export const NewBookingPage: React.FC = () => {
   });
 
   const handleBack = () => {
-    if (preselectedGuestId) {
+    if (returnToParam && returnToParam.startsWith('/')) {
+      navigate(returnToParam);
+    } else if (preselectedGuestId) {
       navigate(`/guests/${preselectedGuestId}`);
     } else {
       navigate('/bookings');

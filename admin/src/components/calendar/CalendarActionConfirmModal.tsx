@@ -236,7 +236,7 @@ export const CalendarActionConfirmModal: React.FC<CalendarActionConfirmModalProp
     queryClient.invalidateQueries({ queryKey: ['bookings'] });
     queryClient.invalidateQueries({ queryKey: ['booking', bookingId] });
     queryClient.invalidateQueries({ queryKey: ['today'] });
-    queryClient.invalidateQueries({ queryKey: ['available-units'] });
+    queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
     queryClient.invalidateQueries({ queryKey: ['report-daily'] });
     queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
     queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
@@ -291,7 +291,25 @@ export const CalendarActionConfirmModal: React.FC<CalendarActionConfirmModalProp
           })}${reasonSuffix}]`,
         };
 
-        const { booking: newBooking } = await createBooking(newBookingPayload);
+        // Shorten original booking FIRST so Villa <-> Child Room upgrades/downgrades do not collide with room_occupancy (23P01)
+        await updateBooking(booking.id, {
+          check_out: today,
+        });
+
+        let newBooking;
+        try {
+          const created = await createBooking(newBookingPayload);
+          newBooking = created.booking;
+        } catch (createErr) {
+          try {
+            await updateBooking(booking.id, {
+              check_out: effectiveProposal.originalCheckOut,
+            });
+          } catch {
+            // best-effort rollback
+          }
+          throw createErr;
+        }
 
         let costRemainingForFirst = amountFirst;
         for (const p of payments) {

@@ -514,8 +514,12 @@ export function useCreateBooking() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-arrivals-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-departures-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-inhouse-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-unpaid-today'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily'] });
       queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
@@ -535,8 +539,12 @@ export function useUpdateBooking() {
       queryClient.invalidateQueries({ queryKey: ['booking', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['payments', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-arrivals-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-departures-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-inhouse-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-unpaid-today'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily'] });
       queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
@@ -567,8 +575,12 @@ export function useDeleteBooking() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({ queryKey: ['calendar'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-arrivals-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-departures-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-inhouse-today'] });
+      queryClient.invalidateQueries({ queryKey: ['calendar-unpaid-today'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
-      queryClient.invalidateQueries({ queryKey: ['available-units'] });
+      queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily'] });
       queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
       queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
