@@ -20,7 +20,7 @@ function invalidateDomainQueries(queryClient: QueryClient, domain: SyncDomain) {
     void queryClient.invalidateQueries({ queryKey: ['booking'] });
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['today'] });
-    void queryClient.invalidateQueries({ queryKey: ['available-units'] });
+    void queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
     void queryClient.invalidateQueries({ queryKey: ['report-daily'] });
     void queryClient.invalidateQueries({ queryKey: ['report-channel-collections'] });
     void queryClient.invalidateQueries({ queryKey: ['report-daily-operational'] });
@@ -48,7 +48,8 @@ function invalidateDomainQueries(queryClient: QueryClient, domain: SyncDomain) {
 
   if (domain === 'units' || domain === 'blocks') {
     void queryClient.invalidateQueries({ queryKey: ['units'] });
-    void queryClient.invalidateQueries({ queryKey: ['available-units'] });
+    void queryClient.invalidateQueries({ queryKey: ['units', 'available'] });
+    void queryClient.invalidateQueries({ queryKey: ['booking-sources'] });
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
     void queryClient.invalidateQueries({ queryKey: ['today'] });
     void queryClient.invalidateQueries({ queryKey: ['blocks'] });
@@ -71,14 +72,22 @@ export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const domainTimersRef = useRef<Map<SyncDomain, ReturnType<typeof setTimeout>>>(new Map());
   const attendanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Initialize encrypted session cache when staff user is active
+  // Initialize encrypted session cache when staff user is active & auto-heal empty reference caches
   useEffect(() => {
     if (staff?.id) {
       void encryptedCache.init(staff.id);
+      const cachedSources = queryClient.getQueryData<unknown[]>(['booking-sources']);
+      if (Array.isArray(cachedSources) && cachedSources.length === 0) {
+        void queryClient.invalidateQueries({ queryKey: ['booking-sources'] });
+      }
+      const cachedUnits = queryClient.getQueryData<unknown[]>(['units']);
+      if (Array.isArray(cachedUnits) && cachedUnits.length === 0) {
+        void queryClient.invalidateQueries({ queryKey: ['units'] });
+      }
     } else {
       void encryptedCache.clear();
     }
-  }, [staff?.id]);
+  }, [staff?.id, queryClient]);
 
   // 1. Cross-tab synchronization via BroadcastChannel (Same browser, multiple tabs)
   useEffect(() => {
@@ -125,6 +134,9 @@ export const DataSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'units' }, () => {
         triggerInvalidation('units');
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_sources' }, () => {
+        void queryClient.invalidateQueries({ queryKey: ['booking-sources'] });
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_logs' }, () => {
         // Biometric sync uploads in batches: coalesce bursts into one refetch

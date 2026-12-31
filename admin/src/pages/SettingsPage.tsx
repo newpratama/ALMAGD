@@ -49,7 +49,12 @@ export const SettingsPage: React.FC = () => {
   const [unitRateError, setUnitRateError] = useState<string | null>(null);
 
   // Sources
-  const { data: sources = [], isLoading: loadingSources } = useBookingSources();
+  const {
+    data: sources = [],
+    isLoading: loadingSources,
+    isFetching: fetchingSources,
+    refetch: refetchSources,
+  } = useBookingSources();
   const updateSourceMutation = useUpdateBookingSource();
   const [editingSource, setEditingSource] = useState<BookingSource | null>(null);
   const [sourceLabelInput, setSourceLabelInput] = useState<string>('');
@@ -353,16 +358,38 @@ export const SettingsPage: React.FC = () => {
       {/* -------------------------------------------------- */}
       {activeTab === 'sources' && (
         <Card>
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between gap-2 mb-4">
             <h2 className="text-base font-bold text-navy">
               {t('settings.tabSources')} ({sources.length})
             </h2>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void refetchSources()}
+              loading={fetchingSources}
+            >
+              ↻ {t('common.refresh')}
+            </Button>
           </div>
 
           {loadingSources ? (
             <div className="py-20 flex justify-center">
               <Spinner size="lg" />
             </div>
+          ) : sources.length === 0 ? (
+            <EmptyState
+              title={t('common.noData')}
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void refetchSources()}
+                  loading={fetchingSources}
+                >
+                  ↻ {t('common.refresh')}
+                </Button>
+              }
+            />
           ) : (
             <Table>
               <Thead>

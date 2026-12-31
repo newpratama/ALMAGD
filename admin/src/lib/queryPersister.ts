@@ -124,7 +124,7 @@ export function setupQueryPersistence(queryClient: QueryClient) {
     queryClient: queryClient as any,
     persister: asyncPersister,
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days retention
-    buster: 'almagd-reports-v3',
+    buster: 'almagd-reports-v4',
     dehydrateOptions: {
       shouldDehydrateQuery: (query: any) => {
         // Only persist successful queries, skip error states
@@ -135,6 +135,15 @@ export function setupQueryPersistence(queryClient: QueryClient) {
 
         // Persist reports, units, sources, calendar, and operational data
         const prefix = String(qKey[0]);
+
+        // Never persist empty arrays for core reference tables (e.g. from transient unauthenticated RLS responses)
+        if (
+          (prefix === 'booking-sources' || prefix === 'units') &&
+          Array.isArray(query.state.data) &&
+          query.state.data.length === 0
+        ) {
+          return false;
+        }
         const persistablePrefixes = [
           'report-daily',
           'report-source',

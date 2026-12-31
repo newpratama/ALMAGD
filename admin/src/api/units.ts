@@ -50,6 +50,10 @@ export function useUnits() {
   return useQuery({
     queryKey: ['units'],
     queryFn: fetchUnits,
+    staleTime: (query) =>
+      Array.isArray(query.state.data) && query.state.data.length === 0
+        ? 0
+        : 1000 * 60 * 5,
   });
 }
 

@@ -468,7 +468,10 @@ export function useBookingSources() {
   return useQuery({
     queryKey: ['booking-sources'],
     queryFn: fetchBookingSources,
-    staleTime: 1000 * 60 * 30, // 30 min — sources rarely change
+    staleTime: (query) =>
+      Array.isArray(query.state.data) && query.state.data.length === 0
+        ? 0
+        : 1000 * 60 * 30, // 30 min — sources rarely change, unless empty
   });
 }
 
@@ -564,6 +567,7 @@ export function useUpdateBookingSource() {
       updateBookingSource(code, updates),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['booking-sources'] });
+      broadcastDataChange('units');
     },
   });
 }
