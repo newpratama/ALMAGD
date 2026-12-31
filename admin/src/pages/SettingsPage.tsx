@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useI18n } from '../i18n/I18nProvider';
 import { useUnits, useUpdateUnit } from '../api/units';
 import type { Unit } from '../api/units';
@@ -34,12 +35,29 @@ import { useOptionalUnsavedChanges } from '../components/ui/UnsavedChangesProvid
 
 type TabType = 'units' | 'sources' | 'blocks' | 'staff';
 
+const VALID_TABS: TabType[] = ['units', 'sources', 'blocks', 'staff'];
+
 export const SettingsPage: React.FC = () => {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
   const { confirmIfDirty } = useOptionalUnsavedChanges();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<TabType>('units');
+  const tabParam = searchParams.get('tab') as TabType | null;
+  const [activeTab, setActiveTabState] = useState<TabType>(() =>
+    tabParam && VALID_TABS.includes(tabParam) ? tabParam : 'units'
+  );
+
+  const setActiveTab = (tab: TabType) => {
+    setActiveTabState(tab);
+    setSearchParams({ tab }, { replace: true });
+  };
+
+  useEffect(() => {
+    if (tabParam && VALID_TABS.includes(tabParam) && tabParam !== activeTab) {
+      setActiveTabState(tabParam);
+    }
+  }, [tabParam, activeTab]);
 
   // Units
   const { data: units = [], isLoading: loadingUnits } = useUnits();

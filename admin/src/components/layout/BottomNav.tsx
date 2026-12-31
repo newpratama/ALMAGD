@@ -10,12 +10,14 @@ import {
   Settings,
   Fingerprint,
   Archive,
+  ShieldCheck,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useI18n } from '../../i18n/I18nProvider';
 
 export const BottomNav: React.FC = () => {
-  const { role } = useAuth();
+  const { role, isSuperAdmin } = useAuth();
   const { t } = useI18n();
 
   const isManager = role === 'manager';
@@ -28,6 +30,8 @@ export const BottomNav: React.FC = () => {
     { to: '/bookings', label: t('nav.bookings'), icon: ClipboardList },
     { to: '/guests', label: t('nav.guests'), icon: Users },
     { to: '/closing', label: t('nav.closing'), icon: Archive },
+    ...(isSuperAdmin ? [{ to: '/platform', label: t('nav.platformAdmin'), icon: Globe }] : []),
+    ...(isManager ? [{ to: '/manager', label: t('nav.managerDashboard'), icon: ShieldCheck }] : []),
     ...(isManager ? [{ to: '/attendance', label: t('nav.attendance'), icon: Fingerprint }] : []),
     ...(canViewReports
       ? [
@@ -39,7 +43,7 @@ export const BottomNav: React.FC = () => {
   ];
 
   return (
-    <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-line shadow-lg z-40 flex items-center justify-around px-1 py-1.5 safe-bottom">
+    <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur-md border-t border-line shadow-lg z-40 flex items-center gap-0.5 overflow-x-auto px-1 py-1.5 safe-bottom [scrollbar-width:none]">
       {navItems.map((item) => {
         const Icon = item.icon;
         return (
@@ -48,7 +52,7 @@ export const BottomNav: React.FC = () => {
             to={item.to}
             end={item.to === '/'}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-lg text-[10px] font-medium transition ${
+              `flex flex-col items-center justify-center flex-1 min-w-[58px] shrink-0 py-1 px-1 rounded-lg text-[10px] font-medium transition ${
                 isActive
                   ? 'text-gold font-bold scale-105'
                   : 'text-muted hover:text-navy'
