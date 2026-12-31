@@ -15,7 +15,6 @@ import {
   Radio,
   ChevronLeft,
   ChevronRight,
-  Globe,
 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthProvider';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -29,7 +28,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isCollapsed = false,
   onToggleCollapse,
 }) => {
-  const { staff, role, isSuperAdmin } = useAuth();
+  const { staff, role } = useAuth();
   const { t, lang } = useI18n();
 
   const isManager = role === 'manager';
@@ -46,8 +45,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const managementNav = [
-    ...(isSuperAdmin ? [{ to: '/platform', label: t('nav.platformAdmin'), icon: Globe }] : []),
-    ...(isManager ? [{ to: '/manager', label: t('nav.managerDashboard'), icon: ShieldCheck }] : []),
     ...(isManager ? [{ to: '/attendance', label: t('nav.attendance'), icon: Fingerprint }] : []),
     ...(canViewReports ? [{ to: '/reports', label: t('nav.reports'), icon: BarChart3 }] : []),
     ...(canViewReports ? [{ to: '/reports/units', label: t('nav.unitRevenue'), icon: Building2 }] : []),

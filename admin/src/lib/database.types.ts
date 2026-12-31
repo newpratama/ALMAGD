@@ -337,11 +337,9 @@ export type Database = {
           created_at: string
           full_name: string
           id: string
-          is_super_admin?: boolean
           last_login_at: string | null
           must_change_password: boolean
           role: string
-          tenant_id?: string | null
           username: string | null
         }
         Insert: {
@@ -349,11 +347,9 @@ export type Database = {
           created_at?: string
           full_name: string
           id: string
-          is_super_admin?: boolean
           last_login_at?: string | null
           must_change_password?: boolean
           role: string
-          tenant_id?: string | null
           username?: string | null
         }
         Update: {
@@ -361,11 +357,9 @@ export type Database = {
           created_at?: string
           full_name?: string
           id?: string
-          is_super_admin?: boolean
           last_login_at?: string | null
           must_change_password?: boolean
           role?: string
-          tenant_id?: string | null
           username?: string | null
         }
         Relationships: []

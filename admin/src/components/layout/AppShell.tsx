@@ -11,7 +11,6 @@ import { Spinner } from '../ui/Spinner';
 import { IdlePrefetcher } from '../data/IdlePrefetcher';
 import { useOptionalUnsavedChanges } from '../ui/UnsavedChangesProvider';
 import { ChangePasswordModal } from '../auth/ChangePasswordModal';
-import { usePlatformAnnouncements } from '../../api/platform';
 
 export const AppShell: React.FC = () => {
   const { staff, role, mustChangePassword, signOut } = useAuth();
@@ -19,13 +18,6 @@ export const AppShell: React.FC = () => {
   const { confirmIfDirty, allowNextNavigation } = useOptionalUnsavedChanges();
   const isAr = lang === 'ar';
   const [isChangePwOpen, setIsChangePwOpen] = useState(false);
-  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>([]);
-  const { data: activeAnnouncements = [] } = usePlatformAnnouncements(true, {
-    enabled: Boolean(staff?.id),
-  });
-  const visibleAnnouncements = activeAnnouncements.filter(
-    (a) => !dismissedAnnouncementIds.includes(a.id)
-  );
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -157,41 +149,6 @@ export const AppShell: React.FC = () => {
 
         {/* Page Content */}
         <main className="flex-1 p-4 sm:p-6 w-full max-w-full">
-          {visibleAnnouncements.length > 0 && (
-            <div className="space-y-2 mb-4">
-              {visibleAnnouncements.map((ann) => {
-                const cls =
-                  ann.severity === 'maintenance'
-                    ? 'bg-rose-50 border-rose-300 text-rose-900'
-                    : ann.severity === 'warning'
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : ann.severity === 'release'
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                    : 'bg-sky-50 border-sky-300 text-sky-900';
-                return (
-                  <div
-                    key={ann.id}
-                    className={`rounded-xl border px-4 py-2.5 flex items-start justify-between gap-3 text-xs shadow-sm ${cls}`}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold">{ann.title}</div>
-                      <div className="mt-0.5 opacity-90">{ann.message}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDismissedAnnouncementIds((prev) => [...prev, ann.id])
-                      }
-                      className="shrink-0 opacity-70 hover:opacity-100 font-bold text-sm leading-none p-1"
-                      aria-label={t('common.dismiss')}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
           <Suspense
             fallback={
               <div className="min-h-[50vh] flex flex-col items-center justify-center gap-3 text-muted">

@@ -12,7 +12,6 @@ interface AuthContextValue {
   user: User | null;
   staff: StaffMember | null;
   role: StaffRole | null;
-  isSuperAdmin: boolean;
   mustChangePassword: boolean;
   loading: boolean;
   error: string | null;
@@ -132,7 +131,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     staff?.role === 'manager' || staff?.role === 'reception' || staff?.role === 'accountant'
       ? staff.role
       : null;
-  const isSuperAdmin = Boolean(staff?.is_super_admin);
   const mustChangePassword = Boolean(staff?.must_change_password);
 
   return (
@@ -142,7 +140,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         staff,
         role,
-        isSuperAdmin,
         mustChangePassword,
         loading,
         error,

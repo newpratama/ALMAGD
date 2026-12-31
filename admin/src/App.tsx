@@ -14,7 +14,6 @@ import { AuthProvider } from './auth/AuthProvider';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequireManager } from './auth/RequireManager';
 import { RequireRole } from './auth/RequireRole';
-import { RequireSuperAdmin } from './auth/RequireSuperAdmin';
 import { ToastProvider } from './components/ui/Toast';
 import { UnsavedChangesProvider } from './components/ui/UnsavedChangesProvider';
 import { AppShell } from './components/layout/AppShell';
@@ -60,12 +59,6 @@ const AttendancePage = lazy(() =>
 const DailyClosePage = lazy(() =>
   import('./pages/DailyClosePage').then((m) => ({ default: m.DailyClosePage }))
 );
-const ManagerDashboardPage = lazy(() =>
-  import('./pages/ManagerDashboardPage').then((m) => ({ default: m.ManagerDashboardPage }))
-);
-const PlatformAdminPage = lazy(() =>
-  import('./pages/PlatformAdminPage').then((m) => ({ default: m.PlatformAdminPage }))
-);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -106,22 +99,6 @@ const router = createBrowserRouter(
         <Route path="/guests" element={<GuestsPage />} />
         <Route path="/guests/:id" element={<GuestDetailPage />} />
         <Route path="/closing" element={<DailyClosePage />} />
-        <Route
-          path="/manager"
-          element={
-            <RequireManager>
-              <ManagerDashboardPage />
-            </RequireManager>
-          }
-        />
-        <Route
-          path="/platform"
-          element={
-            <RequireSuperAdmin>
-              <PlatformAdminPage />
-            </RequireSuperAdmin>
-          }
-        />
         <Route
           path="/attendance"
           element={
